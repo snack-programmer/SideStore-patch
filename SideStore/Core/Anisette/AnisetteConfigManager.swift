@@ -282,4 +282,8 @@ struct KeychainAdiBlobStorage: AnisetteIdentityStorage {
     func saveAdiBlob(_ blob: Data) {
         AnisetteConfigManager.shared.anisetteAdiBlob = blob.base64EncodedString()
     }
+
+    func clearAdiBlob() {
+        AnisetteConfigManager.shared.anisetteAdiBlob = nil
+    }
 }
