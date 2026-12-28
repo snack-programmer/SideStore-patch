@@ -462,13 +462,16 @@ This is an ⚠️ **EXPERIMENTAL** ⚠️ {release_name} build for commit [{comm
 
 """.lstrip("\n")
 
+    branch = getenv("BUILD_BRANCH", "").strip()
+    branch_line = f"Branch: `{branch}`\n" if branch else ""
+
     header = f"""
 {experimental_header}{upstream_block}## Build Info
 
 Built at (UTC): `{built_time}`
 Built at (UTC date): `{built_date}`
 Commit SHA: `{commit_sha}`
-Version: `{marketing_version}`
+{branch_line}Version: `{marketing_version}`
 """.lstrip("\n")
     return header
 
