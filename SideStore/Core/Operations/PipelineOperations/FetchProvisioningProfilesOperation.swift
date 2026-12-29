@@ -317,6 +317,10 @@ private extension FetchProvisioningProfilesOperation{
     
     func updateAppGroups(for appID: ALTAppID, targetAppBundle: ALTApplication, team: ALTTeam) async throws -> ALTAppID {
         let bundleID = targetAppBundle.bundleIdentifier
+        let contextTargetBundleID = self.context.targetBundleIdentifier
+        let isLiveContainerTarget = [bundleID, contextTargetBundleID].contains { bundleIdentifier in
+            bundleIdentifier == "com.kdt.livecontainer" || bundleIdentifier.hasPrefix("com.kdt.livecontainer.")
+        }
         var entitlements = self.context.customEntitlementsByBundleID[bundleID]
             ?? targetAppBundle.entitlements
         for (key, value) in self.context.additionalEntitlements {
@@ -337,16 +341,15 @@ private extension FetchProvisioningProfilesOperation{
             }
         }
         
-        if targetAppBundle.isAltStoreApp {
+        if targetAppBundle.isAltStoreApp && !isLiveContainerTarget {
             verboseLog("[FetchProvisioningProfiles] Application groups before modifying for SideStore: \(applicationGroups)")
             
             // Remove app groups that contain AltStore since they can be problematic (cause SideStore to expire early)
-            for (index, group) in applicationGroups.enumerated() {
-                if group.contains("AltStore") {
-                    verboseLog("[FetchProvisioningProfiles] Removing application group: \(group)")
-                    applicationGroups.remove(at: index)
-                }
+            let removedGroups = applicationGroups.filter { $0.contains("AltStore") }
+            for group in removedGroups {
+                verboseLog("[FetchProvisioningProfiles] Removing application group: \(group)")
             }
+            applicationGroups.removeAll { $0.contains("AltStore") }
             
             // Make sure we add .AltWidget for the widget
             var altStoreAppGroupID = Bundle.baseAltStoreAppGroupID
@@ -365,6 +368,20 @@ private extension FetchProvisioningProfilesOperation{
                 applicationGroups[index] = altStoreAppGroupID
             } else {
                 applicationGroups.append(altStoreAppGroupID)
+            }
+        }
+
+        if isLiveContainerTarget {
+            let liveContainerDefaultGroups = [
+                "group.com.SideStore.SideStore",
+                "group.com.rileytestut.AltStore"
+            ]
+            for defaultGroup in liveContainerDefaultGroups {
+                let teamScopedGroup = "\(defaultGroup).\(team.identifier)"
+                if !applicationGroups.contains(where: { $0 == defaultGroup || $0 == teamScopedGroup }) {
+                    verboseLog("[FetchProvisioningProfiles] Adding missing LiveContainer application group: \(defaultGroup)")
+                    applicationGroups.append(defaultGroup)
+                }
             }
         }
         verboseLog("[FetchProvisioningProfiles] Application groups: \(applicationGroups)")
@@ -429,6 +446,11 @@ private extension FetchProvisioningProfilesOperation{
     }
 
     func adjustedGroupIdentifier(for groupIdentifier: String, appID: ALTAppID, targetAppBundle: ALTApplication, team: ALTTeam) async throws -> String {
+        let teamSuffix = "." + team.identifier
+        if groupIdentifier.hasSuffix(teamSuffix) {
+            return groupIdentifier
+        }
+
         // Currently Build.xconfig for debug appends suffix as TEAMID already
         #if DEBUG
         if groupIdentifier.contains(Bundle.baseAltStoreAppGroupID) && groupIdentifier.contains(team.identifier) {
