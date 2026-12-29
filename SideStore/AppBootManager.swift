@@ -94,8 +94,17 @@ public final class AppBootManager {
             }
             
             debugLog("[AppBootManager] promptForPairing: fetching pairing file at selectedURL: \(selectedURL.path)")
-            guard let pairingString = PairingFileManager.shared.fetchPairingFile() else {
+            let pairingString: String?
+            if ConnectionConfig.shared.useDirectLockdown {
+                pairingString = DirectLockdownManager.resolvePairingFile()
+            } else {
+                pairingString = PairingFileManager.shared.fetchPairingFile()
+            }
+            guard let pairingString else {
                 debugLog("[AppBootManager] promptForPairing: failed to read saved pairing file from disk")
+                if ConnectionConfig.shared.useDirectLockdown {
+                    await PairingViewController.shared.presentDirectLockdownPairingRequiredAlert(on: vc)
+                }
                 isRetry = true
                 continue
             }
@@ -106,6 +115,14 @@ public final class AppBootManager {
                 break
             } catch {
                 debugLog("[AppBootManager] startMinimuxer failed with pairing file: \(error)")
+                if ConnectionConfig.shared.useDirectLockdown {
+                    debugLog("[AppBootManager] promptForPairing: Direct Lockdown mode does not switch pairing protocol automatically")
+                    if case MinimuxerError.invalidPairing = error {
+                        await PairingViewController.shared.presentDirectLockdownPairingRequiredAlert(on: vc)
+                    }
+                    isRetry = true
+                    continue
+                }
                 let didSwitch = await PairingViewController.shared.handlePotentialProtocolMismatch(
                     on: vc,
                     pairingContent: pairingString

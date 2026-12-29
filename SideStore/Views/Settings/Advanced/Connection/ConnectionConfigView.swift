@@ -59,6 +59,9 @@ struct ConnectionConfigView: View {
     @ObservedObject private var config = ConnectionConfig.shared
     @State private var draftConnectionTransport: ConnectionTransport = ConnectionConfig.shared.connectionTransport
     @State private var draftDirectLockdownSourcePreference: DirectLockdownSourcePreference = ConnectionConfig.shared.directLockdownSourcePreference
+    @State private var directCandidateReachability: [String: DirectLockdownProbeResult] = [:]
+    @State private var directRelayRunning: Bool = DirectLockdownManager.shared.isRunning
+    @State private var directRelayPort: UInt16? = DirectLockdownManager.shared.listeningPort
     @State private var draftOverrideTunnelPeerIp: String = ConnectionConfig.shared.overrideTunnelPeerIp
     @State private var draftRemoteServerIp: String = ConnectionConfig.shared.remoteServerIp
     @State private var draftRemotePairingPortOverride: String = ""
@@ -169,20 +172,36 @@ struct ConnectionConfigView: View {
                         }
 
                         let sources = DirectLockdownTransport.candidates(preference: draftDirectLockdownSourcePreference)
-                        if let source = sources.first {
+                        if sources.isEmpty {
                             networkConfigRow(
-                                label: "Detected Interface",
-                                text: Binding<String?>(get: { source.interfaceDescription }, set: { _ in }),
-                                editable: false
-                            )
-                        } else {
-                            networkConfigRow(
-                                label: "Detected Interface",
+                                label: "Detected Interfaces",
                                 text: Binding<String?>(get: { "Wi-Fi or Personal Hotspot required" }, set: { _ in }),
                                 editable: false,
                                 textColor: .orange
                             )
+                        } else {
+                            ForEach(sources) { source in
+                                directCandidateRow(for: source)
+                            }
                         }
+
+                        networkConfigRow(
+                            label: "Relay",
+                            text: Binding<String?>(
+                                get: {
+                                    if directRelayRunning {
+                                        if let port = directRelayPort {
+                                            return "Running on 127.0.0.1:\(port)"
+                                        }
+                                        return "Running"
+                                    }
+                                    return "Stopped"
+                                },
+                                set: { _ in }
+                            ),
+                            editable: false,
+                            textColor: directRelayRunning ? .green : .secondary
+                        )
 
                         let hasLockdownPairing = DirectLockdownManager.hasLockdownPairingFile()
                         networkConfigRow(
@@ -242,6 +261,13 @@ struct ConnectionConfigView: View {
                 draftWireGuardServerPort = String(config.wireguardServerPort)
                 alwaysShowWireGuardConfig = UserDefaults.standard.alwaysShowWireGuardConfig
                 acceptIPv6ConnectionConfig = UserDefaults.standard.acceptIPv6ConnectionConfig
+                refreshDirectDiagnostics(for: draftDirectLockdownSourcePreference)
+            }
+            .onChange(of: draftDirectLockdownSourcePreference) { newValue in
+                refreshDirectDiagnostics(for: newValue)
+            }
+            .onChange(of: draftConnectionTransport) { _ in
+                refreshDirectDiagnostics(for: draftDirectLockdownSourcePreference)
             }
             .alert("Invalid Configuration", isPresented: $showValidationErrorAlert) {
                 SwiftUI.Button("OK", role: .cancel) {}
@@ -338,6 +364,9 @@ struct ConnectionConfigView: View {
                 }
             }
         } else {
+            guard !DirectLockdownTransport.candidates(preference: draftDirectLockdownSourcePreference).isEmpty else {
+                return "Direct (No VPN) requires Wi-Fi or Personal Hotspot. Join a Wi-Fi network or turn on Personal Hotspot before saving."
+            }
             guard DirectLockdownManager.hasLockdownPairingFile() else {
                 return "Direct (No VPN) requires a classic Lockdown pairing file. A Remote Pairing-only file cannot connect to lockdownd without a VPN. Import a lockdown pairing file made on a computer, or choose another Connection Mode."
             }
@@ -378,6 +407,7 @@ struct ConnectionConfigView: View {
             return
         }
         let previousTransport = config.connectionTransport
+        let previousSourcePreference = config.directLockdownSourcePreference
         config.connectionTransport = draftConnectionTransport
         config.directLockdownSourcePreference = draftDirectLockdownSourcePreference
         config.overrideTunnelPeerIp = draftOverrideTunnelPeerIp
@@ -400,10 +430,24 @@ struct ConnectionConfigView: View {
             do {
                 try await restartMinimuxerForConnectionConfigChange()
             } catch {
-                self.validationError = error.localizedDescription
+                let originalError = error
+                config.connectionTransport = previousTransport
+                config.directLockdownSourcePreference = previousSourcePreference
+                draftConnectionTransport = previousTransport
+                draftDirectLockdownSourcePreference = previousSourcePreference
+                do {
+                    try await restartMinimuxerForConnectionConfigChange()
+                } catch {
+                    debugLog("[ConnectionConfigView] Failed to restart minimuxer after restoring previous mode: \(error)")
+                }
+                directRelayRunning = DirectLockdownManager.shared.isRunning
+                directRelayPort = DirectLockdownManager.shared.listeningPort
+                self.validationError = originalError.localizedDescription
                 self.showValidationErrorAlert = true
                 return
             }
+            directRelayRunning = DirectLockdownManager.shared.isRunning
+            directRelayPort = DirectLockdownManager.shared.listeningPort
         } else {
             await bindConnectionConfig()
         }
@@ -412,6 +456,56 @@ struct ConnectionConfigView: View {
     
     private func dismiss() {
         presentationMode.wrappedValue.dismiss()
+    }
+
+    private func refreshDirectDiagnostics(for preference: DirectLockdownSourcePreference) {
+        directRelayRunning = DirectLockdownManager.shared.isRunning
+        directRelayPort = DirectLockdownManager.shared.listeningPort
+        guard draftConnectionTransport == .directLockdown else {
+            directCandidateReachability = [:]
+            return
+        }
+        let sources = DirectLockdownTransport.candidates(preference: preference)
+        guard !sources.isEmpty else {
+            directCandidateReachability = [:]
+            return
+        }
+        let sourceIDs = Set(sources.map(\.id))
+        directCandidateReachability = directCandidateReachability.filter { sourceIDs.contains($0.key) }
+        Task {
+            let results = await Task.detached(priority: .utility) { () -> [String: DirectLockdownProbeResult] in
+                var results: [String: DirectLockdownProbeResult] = [:]
+                for source in sources {
+                    results[source.id] = DirectLockdownTransport.probe(source)
+                }
+                return results
+            }.value
+            await MainActor.run {
+                directCandidateReachability = results
+                directRelayRunning = DirectLockdownManager.shared.isRunning
+                directRelayPort = DirectLockdownManager.shared.listeningPort
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func directCandidateRow(for source: DirectLockdownSource) -> some View {
+        let result = directCandidateReachability[source.id]
+        let status = result == nil ? "Probing..." : (result?.isReachable == true ? "Reachable" : "Unreachable")
+        let color: Color = result == nil ? .orange : (result?.isReachable == true ? .green : .red)
+
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(source.displayName)
+                    .foregroundColor(.primary)
+                Text(source.interfaceDescription)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            Text(status)
+                .foregroundColor(color)
+        }
     }
 
     private func networkConfigRow(

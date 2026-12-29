@@ -2,6 +2,12 @@
 //  DirectLockdownUsbmuxdProxy.swift
 //  SideStore
 //
+//  Ported from SlopStore develop commit 920ed206 (AGPL-3.0); repository
+//  LICENSE and copyright notices are retained.
+//  Local modifications: comments adapted from libimobiledevice to the idevice
+//  gateway's usbmuxd provider; relay protocol and lifecycle behavior otherwise
+//  match the SlopStore implementation.
+//
 //  A small usbmuxd-compatible relay used by the idevice gateway's
 //  usbmuxd provider in Direct Lockdown mode.
 //

@@ -323,8 +323,13 @@ struct WirelessPairTargetDialog: View {
         let fallback = viewModel.fallbackConfigEndpoint
         let isSelected = viewModel.isFallbackSelected
         let portString = String(format: "%u", fallback.port)
+        let directHint = viewModel.directLockdownHint
         
         return SwiftUI.Button {
+            guard directHint == nil else {
+                debugLog("[WirelessPairTargetDialog] Configured fallback unavailable in Direct Lockdown mode")
+                return
+            }
             debugLog("[WirelessPairTargetDialog] Tapped configured fallback row (\(fallback.ip):\(portString))")
             viewModel.selectFallbackEndpoint()
         } label: {
@@ -344,19 +349,27 @@ struct WirelessPairTargetDialog: View {
                         .foregroundColor(isSelected ? .green : Color(.tertiaryLabel))
                 }
                 
-                Text("Configured Target")
+                Text(directHint != nil ? "Direct (No VPN) Active" : "Configured Target")
                     .font(.footnote)
                     .fontWeight(.bold)
                     .foregroundColor(.primary)
                 
-                let isV6 = fallback.ip.contains(":")
-                let label = isV6 ? "IPv6" : "IPv4"
-                let formattedIp = isV6 ? "[\(fallback.ip)]:\(portString)" : "\(fallback.ip):\(portString)"
-                Text("\(label): \(formattedIp)")
-                    .font(.caption.monospaced())
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                if let directHint {
+                    Text(directHint)
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    let isV6 = fallback.ip.contains(":")
+                    let label = isV6 ? "IPv6" : "IPv4"
+                    let formattedIp = isV6 ? "[\(fallback.ip)]:\(portString)" : "\(fallback.ip):\(portString)"
+                    Text("\(label): \(formattedIp)")
+                        .font(.caption.monospaced())
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -374,5 +387,6 @@ struct WirelessPairTargetDialog: View {
             )
         }
         .buttonStyle(.plain)
+        .disabled(directHint != nil)
     }
 }

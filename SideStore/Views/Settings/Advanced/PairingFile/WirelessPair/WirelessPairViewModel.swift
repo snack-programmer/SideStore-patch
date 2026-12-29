@@ -108,10 +108,21 @@ final class WirelessPairViewModel: ObservableObject {
     private let bonjour = BonjourDiscoveryManager.shared
     private var cancellables = Set<AnyCancellable>()
     private var resolvingTasks: [String: Task<Void, Never>] = [:]
+
+    var isDirectLockdownMode: Bool { ConnectionConfig.shared.useDirectLockdown }
+
+    var directLockdownHint: String? {
+        guard ConnectionConfig.shared.useDirectLockdown else { return nil }
+        return "Direct (No VPN) requires a Classic Lockdown pairing file. Wireless pairing creates a Remote Pairing file and cannot switch Direct (No VPN) to Remote Pairing. Import a Classic Lockdown pairing file from Pairing File Management or turn off Direct (No VPN) in Connection Config."
+    }
     
     var fallbackConfigEndpoint: (ip: String, port: UInt16) {
         let config = ConnectionConfig.shared
         let port = remotePairingPortCache != 0 ? remotePairingPortCache : AppConstants.Minimuxer.remotePairingPort
+
+        if config.useDirectLockdown {
+            return (ip: "", port: port)
+        }
 
         guard config.useLocalVPN else {
             let remote = config.remoteServerIp.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -215,6 +226,10 @@ final class WirelessPairViewModel: ObservableObject {
     }
     
     func selectFallbackEndpoint() {
+        if let hint = directLockdownHint {
+            errorMessage = hint
+            return
+        }
         let fallback = fallbackConfigEndpoint
         debugLog("[WirelessPairViewModel] selectFallbackEndpoint() selected fallback: \(fallback.ip):\(fallback.port)")
         selectedOption = .configuredFallback
@@ -236,6 +251,12 @@ final class WirelessPairViewModel: ObservableObject {
     
     func openClientDialog() {
         debugLog("[WirelessPairViewModel] openClientDialog() opening client target pairing sheet")
+        if let hint = directLockdownHint {
+            errorMessage = hint
+            statusText = "Direct (No VPN) Active"
+            subStatusText = hint
+            return
+        }
         dialogMode = .client
         selectedOption = .configuredFallback
         startDiscovery()
@@ -244,6 +265,12 @@ final class WirelessPairViewModel: ObservableObject {
     
     func openServerDialog() {
         debugLog("[WirelessPairViewModel] openServerDialog() opening server interface selection sheet")
+        if let hint = directLockdownHint {
+            errorMessage = hint
+            statusText = "Direct (No VPN) Active"
+            subStatusText = hint
+            return
+        }
         if isAdvertising {
             debugLog("[WirelessPairViewModel] openServerDialog() already advertising, stopping pairing instead")
             stopPairing()
@@ -296,6 +323,11 @@ final class WirelessPairViewModel: ObservableObject {
     
     func confirmSelection() {
         debugLog("[WirelessPairViewModel] confirmSelection() invoked (mode=\(dialogMode.rawValue), option=\(selectedOption))")
+        if let hint = directLockdownHint {
+            dismissDialog()
+            errorMessage = hint
+            return
+        }
         dismissDialog()
         
         if dialogMode == .client {
@@ -485,6 +517,17 @@ final class WirelessPairViewModel: ObservableObject {
     }
     
     func startPairing() {
+        if let hint = directLockdownHint {
+            debugLog("[WirelessPairViewModel] startPairing() blocked in Direct Lockdown mode")
+            isAdvertising = false
+            pinCode = nil
+            serviceID = nil
+            port = nil
+            errorMessage = hint
+            statusText = "Direct (No VPN) Active"
+            subStatusText = hint
+            return
+        }
         let docsPath = FileManager.default.documentsDirectory.path
         debugLog("[WirelessPairViewModel] startPairing() starting advertisement with base path: '\(docsPath)'")
         isAdvertising = true
@@ -547,6 +590,18 @@ final class WirelessPairViewModel: ObservableObject {
         targetName: String? = nil,
         completion: ((Result<MinimuxerPairedDevice, Swift.Error>) -> Void)? = nil
     ) {
+        if let hint = directLockdownHint {
+            debugLog("[WirelessPairViewModel] triggerPairing() blocked in Direct Lockdown mode")
+            isAdvertising = false
+            pinCode = nil
+            serviceID = nil
+            port = nil
+            errorMessage = hint
+            statusText = "Direct (No VPN) Active"
+            subStatusText = hint
+            completion?(.failure(MinimuxerError.invalidPairing(protocol: .rppairing, reason: hint)))
+            return
+        }
         let docsPath = FileManager.default.documentsDirectory.path
         debugLog("[WirelessPairViewModel] triggerPairing() initiating handshake to \(targetIp):\(targetPort), base path: '\(docsPath)'")
         isAdvertising = true

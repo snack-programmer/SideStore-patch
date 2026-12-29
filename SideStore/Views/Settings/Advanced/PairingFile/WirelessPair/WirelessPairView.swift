@@ -86,6 +86,15 @@ struct WirelessPairView: View {
                     }
                 }
                 
+                // Direct Lockdown Restriction
+                if let directHint = viewModel.directLockdownHint {
+                    Text(directHint)
+                        .font(.footnote)
+                        .foregroundColor(.orange)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+
                 // Connection Details Card
                 if let serviceID = viewModel.serviceID, let port = viewModel.port {
                         ConnectionDetailsCard(serviceID: serviceID, port: port)
@@ -134,6 +143,8 @@ struct WirelessPairView: View {
                     .shadow(color: (viewModel.isAdvertising ? Color.red : Color.accentColor).opacity(0.3), radius: 10, y: 5)
                 }
                 .animation(.spring(response: 0.28, dampingFraction: 0.65), value: viewModel.isAdvertising)
+                .disabled(viewModel.directLockdownHint != nil)
+                .opacity(viewModel.directLockdownHint != nil ? 0.45 : 1.0)
                 .padding(.horizontal, 32)
                 .padding(.bottom, 32)
         }
@@ -151,6 +162,8 @@ struct WirelessPairView: View {
                         .font(.system(size: 16, weight: .medium))
                 }
                 .accessibilityLabel("Connect to Target Device")
+                .disabled(viewModel.directLockdownHint != nil)
+                .opacity(viewModel.directLockdownHint != nil ? 0.45 : 1.0)
             }
         }
         .onAppear {

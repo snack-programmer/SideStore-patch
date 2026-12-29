@@ -2,6 +2,12 @@
 //  DirectLockdownTransport.swift
 //  SideStore
 //
+//  Ported from SlopStore develop commit 920ed206 (AGPL-3.0); repository
+//  LICENSE and copyright notices are retained.
+//  Local modifications: explicit source address bind(::ffff:<source IPv4>:0)
+//  before connecting to the IPv4-mapped destination; comments adapted to
+//  SideStore-patch.
+//
 //  Reaches this iPhone's own lockdownd without a loopback VPN, using the
 //  transport described by zhosix/ldprobe.
 //

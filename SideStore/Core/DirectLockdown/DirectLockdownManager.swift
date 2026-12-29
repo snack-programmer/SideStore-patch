@@ -2,6 +2,13 @@
 //  DirectLockdownManager.swift
 //  SideStore
 //
+//  Ported from SlopStore develop commit 920ed206 (AGPL-3.0); repository
+//  LICENSE and copyright notices are retained.
+//  Local modifications: pairing selection reads only the Classic Lockdown
+//  slot, parseLockdownRecord strictly rejects Remote Pairing and combined
+//  legacy files (preferred: nil), and comments/errors refer to the idevice
+//  gateway's usbmuxd provider.
+//
 //  Owns the Direct Lockdown transport lifecycle: selecting a classic lockdown
 //  pairing record, starting the local usbmuxd relay, and pointing the idevice
 //  gateway at it.
@@ -51,7 +58,7 @@ final class DirectLockdownManager: @unchecked Sendable {
 
     /// Starts the local usbmuxd relay for `pairingFileContent`.
     ///
-    /// The content must be (or contain) a classic lockdown pairing record.
+    /// The content must be a pure classic lockdown pairing record.
     /// `activate()` is called after minimuxer starts so its own environment
     /// setup cannot overwrite the relay address.
     func start(pairingFileContent: String, preference: DirectLockdownSourcePreference) throws {
@@ -115,7 +122,7 @@ final class DirectLockdownManager: @unchecked Sendable {
 
     private static func parseLockdownRecord(from content: String) throws -> LockdownPairingFile {
         do {
-            guard let record = try PairingFileParser.parse(content: content, preferred: .lockdown) as? LockdownPairingFile else {
+            guard let record = try PairingFileParser.parse(content: content, preferred: nil) as? LockdownPairingFile else {
                 throw DirectLockdownManagerError.unsupportedPairingProtocol
             }
             guard !record.udid.isEmpty, !record.systemBUID.isEmpty else {

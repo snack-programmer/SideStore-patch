@@ -229,6 +229,7 @@ final class HealthCheckViewModel: ObservableObject {
                 preference: ConnectionConfig.shared.directLockdownSourcePreference
             )
             self.directProxyRunning = DirectLockdownManager.shared.isRunning
+            self.isDirectPairingAvailable = DirectLockdownManager.hasLockdownPairingFile()
             self.networkSatisfied = !self.directCandidates.isEmpty
             self.vpnSatisfied = nil
             self.ipsecSatisfied = nil

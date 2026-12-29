@@ -57,6 +57,12 @@ final class PairingViewController: NSObject {
         vc.present(alert, animated: true)
     }
 
+    static let directLockdownPairingRequiredTitle = NSLocalizedString("Classic Lockdown Pairing Required", comment: "")
+    static let directLockdownPairingRequiredMessage = NSLocalizedString(
+        "Direct (No VPN) requires a Classic Lockdown pairing file. Import a Classic Lockdown pairing file made on a computer or turn off Direct (No VPN) in Connection Config.",
+        comment: ""
+    )
+
     func showPairingWarningAndProceed(on vc: UIViewController) {
         let warningAlert = UIAlertController(
             title: "⚠️ " + NSLocalizedString("Pairing Required", comment: ""),
@@ -101,12 +107,32 @@ final class PairingViewController: NSObject {
     }
 
     @MainActor
+    func presentDirectLockdownPairingRequiredAlert(on vc: UIViewController) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let alert = UIAlertController(
+                title: Self.directLockdownPairingRequiredTitle,
+                message: nil,
+                preferredStyle: .alert
+            )
+            alert.setMarkdownMessage(Self.directLockdownPairingRequiredMessage)
+            alert.addAction(UIAlertAction(title: NSLocalizedString("OK", comment: ""), style: .default) { _ in
+                continuation.resume()
+            })
+            vc.present(alert, animated: true)
+        }
+    }
+
+    @MainActor
     func confirmProtocolMismatchSwitch(
         on vc: UIViewController,
         savedPreference: PairingProtocol,
         providedProtocol: PairingProtocol
     ) async -> Bool {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+        if ConnectionConfig.shared.useDirectLockdown {
+            await presentDirectLockdownPairingRequiredAlert(on: vc)
+            return false
+        }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             presentProtocolMismatchAlert(
                 on: vc,
                 savedPreference: savedPreference,
@@ -131,6 +157,19 @@ final class PairingViewController: NSObject {
         on vc: UIViewController,
         pairingContent: String
     ) async -> Bool {
+        if ConnectionConfig.shared.useDirectLockdown {
+            guard let parsed = try? PairingFileManager.shared.parse(content: pairingContent, preferred: nil),
+                  parsed.mode == .lockdown else {
+                await presentDirectLockdownPairingRequiredAlert(on: vc)
+                return false
+            }
+            guard let saved = PairingFileManager.shared.preferredProtocol,
+                  parsed.mode != saved else {
+                return false
+            }
+            await presentDirectLockdownPairingRequiredAlert(on: vc)
+            return false
+        }
         guard let saved = PairingFileManager.shared.preferredProtocol,
               let parsed = try? PairingFileManager.shared.parse(content: pairingContent, preferred: nil),
               parsed.mode != saved else {
@@ -181,6 +220,16 @@ extension PairingViewController: UIDocumentPickerDelegate {
             }
 
             Task { @MainActor in
+                if ConnectionConfig.shared.useDirectLockdown {
+                    let preferred = PairingFileManager.shared.preferredProtocol
+                    if parsed.mode == .lockdown && (preferred == nil || preferred == .lockdown) {
+                        self.finalizeImport(from: url)
+                    } else {
+                        _ = await self.handlePotentialProtocolMismatch(on: presenting, pairingContent: content)
+                        self.presentPairingFileAlert(on: presenting, isRetry: true, completion: self.completion)
+                    }
+                    return
+                }
                 if await self.handlePotentialProtocolMismatch(on: presenting, pairingContent: content) {
                     self.finalizeImport(from: url)
                 } else if PairingFileManager.shared.preferredProtocol == parsed.mode || PairingFileManager.shared.preferredProtocol == nil {
