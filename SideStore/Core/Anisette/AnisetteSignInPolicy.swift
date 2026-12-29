@@ -16,8 +16,9 @@ enum AnisetteSignInError: LocalizedError {
 enum AnisetteSignInPolicy {
     /// The first two identities with the provisioning serial are tried even after a refusal.
     static let serialTries = 2
-    /// How many anisette identities one sign-in offers Apple through one server before giving up on -29004.
-    static let maxIdentitiesPerServer = 6
+    /// How many anisette identities a sign-in offers Apple through one server before giving up on -29004.
+    /// Apple took 27 of 326 new ones on 2026-12-25, so twenty on each of two servers fail about once in 30 sign-ins.
+    static let maxIdentitiesPerServer = 20
 
     static func isAppleEnvironmentMismatch(_ error: Error) -> Bool {
         if let serverError = error as? ServerError,
