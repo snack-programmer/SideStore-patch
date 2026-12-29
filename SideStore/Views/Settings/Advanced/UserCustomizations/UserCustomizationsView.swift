@@ -380,6 +380,13 @@ struct UserCustomizationsView: View {
                     }
                     .background(Color.settingsRowBackground)
                     .cornerRadius(14)
+
+                    if ConnectionConfig.shared.useDirectLockdown {
+                        Text("Direct (No VPN) in Connection Config uses the idevice gateway with the direct lockdown transport. Change Connection Mode to use a different backend.")
+                            .font(.system(size: 12))
+                            .foregroundColor(Color.white.opacity(0.6))
+                            .padding(.horizontal, 16)
+                    }
                 }
 
                 // Section 6: BACKGROUND SERVICE

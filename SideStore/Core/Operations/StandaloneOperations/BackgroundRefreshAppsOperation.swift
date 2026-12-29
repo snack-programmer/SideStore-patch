@@ -64,7 +64,7 @@ final class BackgroundRefreshAppsOperation: BaseStandaloneOperation<OperationCon
             throw error
         }
 
-        if UserDefaults.standard.enableEMPforWireguard {
+        if UserDefaults.standard.enableEMPforWireguard && !ConnectionConfig.shared.useDirectLockdown {
             try await startEMProxy()
         }
         

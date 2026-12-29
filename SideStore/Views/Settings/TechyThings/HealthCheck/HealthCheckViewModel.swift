@@ -30,9 +30,15 @@ final class HealthCheckViewModel: ObservableObject {
     @Published var isWiredSatisfied = false
     @Published var isUsbSatisfied = false
     @Published var isBridgeSatisfied = false
-    @Published var connectionMode: DeviceConnectionMode = .localVPN
+    @Published var connectionMode: ConnectionTransport = .localVPN
     @Published var isUTunAvailable = false
     @Published var isIKEv2IPSecAvailable = false
+    @Published var directSourcePreference: DirectLockdownSourcePreference = .automatic
+    @Published var directCandidates: [DirectLockdownSource] = []
+    @Published var directActiveSource: DirectLockdownSource? = nil
+    @Published var directReachable = false
+    @Published var directProxyRunning = false
+    @Published var isDirectPairingAvailable = false
     
     @Published var tunnelIfaceIp: String? = nil
     @Published var tunnelIfaceSubnetMask: String? = nil
@@ -62,7 +68,13 @@ final class HealthCheckViewModel: ObservableObject {
     @Published var availableInterfaces: [LocalInterfaceInfo] = []
 
     struct HealthCheckMetrics {
-        let connectionMode: DeviceConnectionMode
+        let connectionMode: ConnectionTransport
+        let directSourcePreference: DirectLockdownSourcePreference
+        let directCandidates: [DirectLockdownSource]
+        let directActiveSource: DirectLockdownSource?
+        let directReachable: Bool
+        let directProxyRunning: Bool
+        let directPairingAvailable: Bool
         let wifi: Bool
         let wired: Bool
         let usb: Bool
@@ -88,7 +100,24 @@ final class HealthCheckViewModel: ObservableObject {
     }
 
     nonisolated private func fetchMetrics() async -> HealthCheckMetrics {
-        let mode = await minimuxer.core.getConnectionMode()
+        let config = ConnectionConfig.shared
+        let transport = config.connectionTransport
+        let directPreference = config.directLockdownSourcePreference
+        let directCandidates = DirectLockdownTransport.candidates(preference: directPreference)
+        var directActiveSource: DirectLockdownSource? = nil
+        var directReachable = false
+        if transport == .directLockdown {
+            for candidate in directCandidates {
+                if DirectLockdownTransport.probe(candidate).isReachable {
+                    directActiveSource = candidate
+                    directReachable = true
+                    break
+                }
+            }
+        }
+        let directProxyRunning = DirectLockdownManager.shared.isRunning
+        let directPairingAvailable = DirectLockdownManager.hasLockdownPairingFile()
+
         let wifi = minimuxer.network.isWifiSatisfied
         let wired = minimuxer.network.isWiredSatisfied
         let usb = minimuxer.network.isUsbSatisfied
@@ -96,14 +125,14 @@ final class HealthCheckViewModel: ObservableObject {
         let utun = minimuxer.network.isUTunAvailable
         let ipsec = minimuxer.network.isIKEv2IPSecAvailable
         
-        let tunnelIfaceIp = ConnectionConfig.shared.formattedTunnelIface
-        let tunnelIfaceSubnetMask = ConnectionConfig.shared.tunnelIfaceSubnetMask
-        let tunnelPeerIp = ConnectionConfig.shared.formattedTunnelPeer
-        let overrideTunnelPeerIp = ConnectionConfig.shared.overrideTunnelPeerIp
-        let overrideTunnelPeerEffective = ConnectionConfig.shared.overrideTunnelPeerReachable
-        let remoteServerIp = ConnectionConfig.shared.remoteServerIp
-        let remotePeerIp = ConnectionConfig.shared.remotePeerIp
-        let remoteReachable = ConnectionConfig.shared.remoteReachable
+        let tunnelIfaceIp = config.formattedTunnelIface
+        let tunnelIfaceSubnetMask = config.tunnelIfaceSubnetMask
+        let tunnelPeerIp = config.formattedTunnelPeer
+        let overrideTunnelPeerIp = config.overrideTunnelPeerIp
+        let overrideTunnelPeerEffective = config.overrideTunnelPeerReachable
+        let remoteServerIp = config.remoteServerIp
+        let remotePeerIp = config.remotePeerIp
+        let remoteReachable = config.remoteReachable
         
         let pairingType = minimuxer.core.pairingFileType
         let protocolStr: String
@@ -116,18 +145,33 @@ final class HealthCheckViewModel: ObservableObject {
             protocolStr = "Unknown"
         }
         
-        let targetIp = mode == .localVPN ? (overrideTunnelPeerEffective ? overrideTunnelPeerIp : (ConnectionConfig.shared.tunnelPeerIp ?? "")) : remoteServerIp
-        let pingSuccess = !targetIp.isEmpty && minimuxer.core.testDeviceConnection(ifaddr: targetIp)
-        
-        let ddi = (try? await minimuxer.core.isDDIMounted()) ?? false
-        let pairingVerified = (try? await fetchUDID(forceLive: true)) != nil
-        let isRpPairing = minimuxer.core.pairingFileType == .rppairing
+        let pingSuccess: Bool
+        if transport == .directLockdown {
+            pingSuccess = directProxyRunning && directReachable
+        } else {
+            let targetIp = transport == .localVPN
+                ? (overrideTunnelPeerEffective ? overrideTunnelPeerIp : (config.tunnelPeerIp ?? ""))
+                : remoteServerIp
+            pingSuccess = !targetIp.isEmpty && minimuxer.core.testDeviceConnection(ifaddr: targetIp)
+        }
+
+        let canReadDevice = transport != .directLockdown || (directProxyRunning && !directCandidates.isEmpty)
+        let ddi = canReadDevice ? ((try? await minimuxer.core.isDDIMounted()) ?? false) : false
+        let pairingVerified = canReadDevice ? ((try? await fetchUDID(forceLive: true)) != nil) : false
+        let pairingTypeForDisplay = minimuxer.core.pairingFileType
+        let isRpPairing = pairingTypeForDisplay == .rppairing
         let isPairingLoaded = minimuxer.core.isPairingFileLoaded
-        let readyResult = await minimuxer.core.isReady(withDDIMountCheck: true)
+        let readyResult = await isMinimuxerReady(withDDIMountCheck: true)
         let scanned = minimuxer.network.activeInterfaces
         
         return HealthCheckMetrics(
-            connectionMode: mode,
+            connectionMode: transport,
+            directSourcePreference: directPreference,
+            directCandidates: directCandidates,
+            directActiveSource: directActiveSource,
+            directReachable: directReachable,
+            directProxyRunning: directProxyRunning,
+            directPairingAvailable: directPairingAvailable,
             wifi: wifi, wired: wired, usb: usb, bridge: bridge, utun: utun, ipsec: ipsec,
             tunnelIfaceIp: tunnelIfaceIp, tunnelIfaceSubnetMask: tunnelIfaceSubnetMask, tunnelPeerIp: tunnelPeerIp,
             overrideTunnelPeerIp: overrideTunnelPeerIp, overrideTunnelPeerEffective: overrideTunnelPeerEffective,
@@ -162,11 +206,35 @@ final class HealthCheckViewModel: ObservableObject {
                     await self.updateUI(metrics: metrics, status: status)
                 }
             }
+
+            // Direct Lockdown can become reachable when Wi-Fi or Personal
+            // Hotspot appears without minimuxer's endpoint path changing.
+            group.addTask {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    guard ConnectionConfig.shared.useDirectLockdown else { continue }
+                    let metrics = await self.fetchMetrics()
+                    let status = self.computeStatuses(metrics)
+                    await self.updateUI(metrics: metrics, status: status)
+                }
+            }
         }
     }
 
     @MainActor
     private func updateNetworkState() {
+        if ConnectionConfig.shared.useDirectLockdown {
+            self.directSourcePreference = ConnectionConfig.shared.directLockdownSourcePreference
+            self.directCandidates = DirectLockdownTransport.candidates(
+                preference: ConnectionConfig.shared.directLockdownSourcePreference
+            )
+            self.directProxyRunning = DirectLockdownManager.shared.isRunning
+            self.networkSatisfied = !self.directCandidates.isEmpty
+            self.vpnSatisfied = nil
+            self.ipsecSatisfied = nil
+            return
+        }
+
         let network = minimuxer.network
         self.isWifiSatisfied = network.isWifiSatisfied
         self.isWiredSatisfied = network.isWiredSatisfied
@@ -196,6 +264,37 @@ final class HealthCheckViewModel: ObservableObject {
     nonisolated private func computeStatuses(
         _ m: HealthCheckMetrics
     ) -> CoreRequirementStatuses {
+        if m.connectionMode == .directLockdown {
+            let netSat: Bool? = m.directCandidates.isEmpty ? false : true
+            let pingSat: Bool? = m.directProxyRunning && m.directReachable
+            let pairingSat: Bool?
+            if !m.directPairingAvailable {
+                pairingSat = false
+            } else if m.pairingVerified {
+                pairingSat = true
+            } else if m.isPairingLoaded {
+                pairingSat = nil
+            } else {
+                pairingSat = false
+            }
+
+            switch m.readyResult {
+            case .success:
+                return (netSat, nil, nil, pingSat, pairingSat, m.ddi)
+            case .failure(let error):
+                switch error {
+                case .noConnection:
+                    return (false, nil, nil, false, pairingSat, nil)
+                case .notStarted, .pairingNotLoaded:
+                    return (nil, nil, nil, nil, pairingSat, nil)
+                case .invalidPairing:
+                    return (netSat, nil, nil, pingSat, false, nil)
+                default:
+                    return (netSat, nil, nil, pingSat, pairingSat, m.ddi ? true : nil)
+                }
+            }
+        }
+
         let netSat = m.wifi
         let vpnSat = m.utun
         let isRp = m.protocolStr == "Remote Pairing"
@@ -244,6 +343,12 @@ final class HealthCheckViewModel: ObservableObject {
     @MainActor
     func updateUI(metrics: HealthCheckMetrics, status: CoreRequirementStatuses) {
         self.connectionMode = metrics.connectionMode
+        self.directSourcePreference = metrics.directSourcePreference
+        self.directCandidates = metrics.directCandidates
+        self.directActiveSource = metrics.directActiveSource
+        self.directReachable = metrics.directReachable
+        self.directProxyRunning = metrics.directProxyRunning
+        self.isDirectPairingAvailable = metrics.directPairingAvailable
         self.isWifiSatisfied = metrics.wifi
         self.isWiredSatisfied = metrics.wired
         self.isUsbSatisfied = metrics.usb

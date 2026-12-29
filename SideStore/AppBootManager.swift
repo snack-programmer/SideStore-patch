@@ -9,6 +9,7 @@
 import Foundation
 import UIKit
 import Minimuxer
+import MinimuxerCommon
 
 public final class AppBootManager {
     public static let shared = AppBootManager()
@@ -34,13 +35,32 @@ public final class AppBootManager {
         debugLog("[AppBootManager] startMinimuxer() entered")
         defer { debugLog("[AppBootManager] startMinimuxer() exited") }
         
-        if UserDefaults.standard.enableEMPforWireguard {
+        let directLockdown = ConnectionConfig.shared.useDirectLockdown
+        let selectedPairingFile: String
+        let preferred: PairingProtocol?
+        if directLockdown {
+            guard let lockdownPairingFile = DirectLockdownManager.resolvePairingFile(selected: pairingFile) else {
+                throw MinimuxerError.invalidPairing(
+                    protocol: .lockdown,
+                    reason: "Direct (No VPN) requires a classic Lockdown pairing record. Import a pairing file made on a computer, or turn off Direct (No VPN) in Connection Config."
+                )
+            }
+            selectedPairingFile = lockdownPairingFile
+            preferred = .lockdown
+        } else {
+            selectedPairingFile = pairingFile
+            preferred = PairingFileManager.shared.preferredProtocol
+        }
+
+        if UserDefaults.standard.enableEMPforWireguard && !directLockdown {
             debugLog("[AppBootManager] Starting EMProxy before minimuxer...")
             try await startEMProxy()
         }
 
-        let preferred = PairingFileManager.shared.preferredProtocol
-        try await minimuxerStart(pairingFile, preferred: preferred)
+        try await minimuxerStart(selectedPairingFile, preferred: preferred)
+        if directLockdown {
+            PairingFileManager.shared.persistedActiveProtocol = .lockdown
+        }
         
         // Validate the pairing by trying to fetch the UDID
         do {
@@ -133,7 +153,13 @@ public final class AppBootManager {
             debugLog("[AppBootManager] Migrating pairing files if needed...")
             PairingFileManager.shared.migratePairingFilesIfNeeded()
             
-            guard let pf = PairingFileManager.shared.fetchPairingFile() else {
+            let pairingFile: String?
+            if ConnectionConfig.shared.useDirectLockdown {
+                pairingFile = DirectLockdownManager.resolvePairingFile()
+            } else {
+                pairingFile = PairingFileManager.shared.fetchPairingFile()
+            }
+            guard let pf = pairingFile else {
                 #if !targetEnvironment(simulator)
                 self.needsPairingPrompt = true
                 #endif

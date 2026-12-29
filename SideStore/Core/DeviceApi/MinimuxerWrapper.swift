@@ -17,7 +17,12 @@ public var deviceProbeTimeoutCache: Int = AppConstants.Minimuxer.defaultTCPProbe
 
 public func syncMinimuxerBackendFromUserDefaults() {
     let raw = UserDefaults.standard.minimuxerGatewayBackend
-    selectedGatewayBackendCache = GatewayBackend(rawValue: raw) ?? .idevice
+    let preferredBackend = GatewayBackend(rawValue: raw) ?? .idevice
+    // Direct Lockdown routes the idevice gateway's classic lockdown services
+    // through the local usbmuxd relay. Keep the Rust idevice backend selected;
+    // the libimobiledevice backend shares symbol names with it and is not used
+    // for this path.
+    selectedGatewayBackendCache = ConnectionConfig.shared.useDirectLockdown ? .idevice : preferredBackend
 
     let overridePort = UserDefaults.standard.remotePairingPortOverride
     if overridePort > 0 && overridePort <= 65535 {
@@ -132,6 +137,9 @@ private func withRemotePairingRetry<T>(_ operation: () async throws -> T) async 
     do {
         return try await operation()
     } catch {
+        if ConnectionConfig.shared.useDirectLockdown {
+            throw DirectLockdownManager.normalizedError(error)
+        }
         guard UserDefaults.standard.isAutoRetryRemotePairingPortEnabled,
               minimuxer.gateway.pairingFileType == .rppairing,
               isRetriableRemotePairingError(error) else 
@@ -168,11 +176,14 @@ func bindConnectionConfig() async {
         setTunnelPeerSubnetMask: { value in Task { @MainActor in config.tunnelPeerSubnetMask = value } },
         setTunnelPeerReachable: { value in Task { @MainActor in config.tunnelPeerReachable = value } },
         setTunnelIfaceSubnetMask: { value in Task { @MainActor in config.tunnelIfaceSubnetMask = value } },
-        getRemoteServerIp: { config.remoteServerIp },
+        getRemoteServerIp: { config.useDirectLockdown ? "" : config.remoteServerIp },
         setRemoteReachable: { value in Task { @MainActor in config.remoteReachable = value } },
         getOverrideTunnelPeerIp: { config.overrideTunnelPeerIp },
         setOverrideTunnelPeerReachable: { value in Task { @MainActor in config.overrideTunnelPeerReachable = value } },
-        getConnectionMode: { config.useLocalVPN ? .localVPN : .remoteServer },
+        getConnectionMode: {
+            if config.useDirectLockdown { return .remoteServer }
+            return config.useLocalVPN ? .localVPN : .remoteServer
+        },
         resolveServicePort: { failed in
             guard UserDefaults.standard.isAutoRetryRemotePairingPortEnabled else {
                 return failed
@@ -199,12 +210,21 @@ func getDeviceConnectionMode() async -> DeviceConnectionMode {
     return await minimuxer.core.getConnectionMode()
 }
 
-public func isMinimuxerReady() async -> Result<Bool, MinimuxerError> {
+public func isMinimuxerReady(withDDIMountCheck: Bool = false) async -> Result<Bool, MinimuxerError> {
+    if ConnectionConfig.shared.useDirectLockdown {
+        return await DirectLockdownManager.shared.readiness(withDDIMountCheck: withDDIMountCheck)
+    }
     let isEnabled = CellularRefreshManager.shared.isEnabled
-    return await minimuxer.core.isReady(withNetworkCheck: !isEnabled)
+    return await minimuxer.core.isReady(withNetworkCheck: !isEnabled, withDDIMountCheck: withDDIMountCheck)
 }
 
 public func ensureMinimuxerReady() async throws {
+    if ConnectionConfig.shared.useDirectLockdown {
+        if case .failure(let error) = await isMinimuxerReady() {
+            throw error.asOperationError
+        }
+        return
+    }
     if CellularRefreshManager.shared.isEnabled && UserDefaults.standard.enableEMPforWireguard {
         throw OperationError.invalidVPN(
             reason: "WireGuard VPN is not supported with Cellular Refresh because iOS pauses the WireGuard tunnel when cellular data is toggled off."
@@ -242,8 +262,19 @@ func reinitializePairingData(pairingFile: String) async throws {
     debugLog("[SideStore] reinitializePairingData(pairingFile) is no-op on simulator")
     #else
     debugLog("[SideStore] reinitializePairingData(pairingFile) invoked")
+    let direct = ConnectionConfig.shared.useDirectLockdown
+    if direct {
+        DirectLockdownManager.shared.stop()
+    }
     try await withRemotePairingRetry {
         try await minimuxer.core.reinitializePairingData(pairingFile: pairingFile)
+    }
+    if direct {
+        try DirectLockdownManager.shared.start(
+            pairingFileContent: pairingFile,
+            preference: ConnectionConfig.shared.directLockdownSourcePreference
+        )
+        DirectLockdownManager.shared.activate()
     }
     #endif
 }
@@ -255,11 +286,29 @@ func minimuxerStart(_ pairingFile: String, preferred: PairingProtocol? = nil) as
     await bindConnectionConfig()
     await minimuxer.network.start()
     #else
+    let direct = ConnectionConfig.shared.useDirectLockdown
+    var started = false
+    defer {
+        if direct && !started {
+            DirectLockdownManager.shared.stop()
+        }
+    }
+    if direct {
+        syncMinimuxerBackendFromUserDefaults()
+        try DirectLockdownManager.shared.start(
+            pairingFileContent: pairingFile,
+            preference: ConnectionConfig.shared.directLockdownSourcePreference
+        )
+    }
     await bindConnectionConfig()
     debugLog("[SideStore] minimuxerStart(pairingFile) invoked")
     try await withRemotePairingRetry {
         try await minimuxer.core.start(pairingFile: pairingFile, mountPath: ddiMountPath, preferred: preferred)
     }
+    if direct {
+        DirectLockdownManager.shared.activate()
+    }
+    started = true
     #endif
 }
 
@@ -269,6 +318,7 @@ func minimuxerStop() async throws {
     debugLog("[SideStore] minimuxerStop() is no-op on simulator")
     #else
     debugLog("[SideStore] minimuxerStop() invoked")
+    DirectLockdownManager.shared.stop()
     try await minimuxer.core.stop()
     #endif
 }
@@ -475,6 +525,12 @@ extension Result {
 func minimuxerSwitchPairingProtocol(to proto: PairingProtocol) async throws {
     defer { debugLog("[SideStore] minimuxerSwitchPairingProtocol(.\(proto)) completed") }
     debugLog("[SideStore] minimuxerSwitchPairingProtocol(.\(proto)) invoked")
+    if ConnectionConfig.shared.useDirectLockdown && proto != .lockdown {
+        throw MinimuxerError.invalidPairing(
+            protocol: proto,
+            reason: "Direct (No VPN) only supports a classic Lockdown pairing file. Turn off Direct (No VPN) in Connection Config or import a Lockdown pairing file."
+        )
+    }
     PairingFileManager.shared.persistedActiveProtocol = proto
     #if !targetEnvironment(simulator)
     try await withRemotePairingRetry {
@@ -486,6 +542,30 @@ func minimuxerSwitchPairingProtocol(to proto: PairingProtocol) async throws {
         try await AppBootManager.shared.startMinimuxer(pairingFile: pf)
     }
     #endif
+}
+
+/// Applies a Connection Config transport change by restarting minimuxer with
+/// the appropriate backend and pairing record. Local VPN and Remote Endpoint
+/// changes normally only need `bindConnectionConfig()`, but Direct Lockdown
+/// switches the gateway backend and starts/stops the local usbmuxd relay.
+func restartMinimuxerForConnectionConfigChange() async throws {
+    try? await minimuxerStop()
+    syncMinimuxerBackendFromUserDefaults()
+
+    if ConnectionConfig.shared.useDirectLockdown {
+        guard let pairingFile = DirectLockdownManager.resolvePairingFile() else {
+            throw MinimuxerError.invalidPairing(
+                protocol: .lockdown,
+                reason: "Direct (No VPN) requires a classic Lockdown pairing file. Import one made on a computer, or choose another Connection Mode."
+            )
+        }
+        try await AppBootManager.shared.startMinimuxer(pairingFile: pairingFile)
+    } else {
+        guard let pairingFile = PairingFileManager.shared.fetchPairingFile() else {
+            throw MinimuxerError.pairingNotLoaded("No pairing file is available.")
+        }
+        try await AppBootManager.shared.startMinimuxer(pairingFile: pairingFile)
+    }
 }
 
 public struct MinimuxerPairedDevice: Codable, Sendable {

@@ -26,10 +26,7 @@ struct HealthCheckView: View {
                             Text("SideStore Ready")
                                 .font(.title2)
                                 .fontWeight(.bold)
-                            Text(viewModel.connectionMode == .localVPN
-                                 ? "All requirements met. Local device pairing & VPN tunnel active."
-                                 : "All requirements met. Local device pairing & Remote server connection active."
-                            )
+                            Text(readyDescription)
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
@@ -57,7 +54,7 @@ struct HealthCheckView: View {
             Section(header: Text("Core Requirements")) {
                 DependencyRow(
                     title: "Network Connectivity",
-                    subtitle: viewModel.networkSatisfied == nil ? "Unknown" : (viewModel.isWifiSatisfied ? "Wi-Fi Active" : "No Connection"),
+                    subtitle: networkSubtitle,
                     isSatisfied: viewModel.networkSatisfied
                 )
                 
@@ -77,6 +74,12 @@ struct HealthCheckView: View {
                             )
                         }
                     }
+                } else if viewModel.connectionMode == .directLockdown {
+                    DependencyRow(
+                        title: "Direct Lockdown (No VPN)",
+                        subtitle: directLockdownSubtitle,
+                        isSatisfied: directLockdownSatisfied
+                    )
                 }
                 
                 DependencyRow(
@@ -87,7 +90,7 @@ struct HealthCheckView: View {
                 
                 DependencyRow(
                     title: "Pairing file",
-                    subtitle: viewModel.isPairingFileVerified ? "Verified" : (viewModel.isPairingFileLoaded ? "Loaded (Connection down)" : "Unverified / Missing"),
+                    subtitle: pairingSubtitle,
                     isSatisfied: viewModel.pairingSatisfied
                 )
             }
@@ -107,7 +110,7 @@ struct HealthCheckView: View {
                 HStack {
                     Text("Connection Mode")
                     Spacer()
-                    Text(viewModel.connectionMode == .localVPN ? "Local VPN" : "Remote Server")
+                    Text(viewModel.connectionMode.title)
                         .foregroundColor(.secondary)
                 }
                 
@@ -127,8 +130,37 @@ struct HealthCheckView: View {
                         Text(viewModel.activeProtocol)
                             .foregroundColor(.secondary)
                     }
-                } else {
+                } else if viewModel.connectionMode == .remoteServer {
                     ConfigRow(label: "Remote Endpoint IP", value: viewModel.remoteServerIp.isEmpty ? nil : viewModel.remoteServerIp)
+                    HStack {
+                        Text("Active Protocol")
+                        Spacer()
+                        Text(viewModel.activeProtocol)
+                            .foregroundColor(.secondary)
+                    }
+                } else {
+                    ConfigRow(label: "Preferred Source", value: viewModel.directSourcePreference.title)
+                    ConfigRow(label: "Detected Interfaces", value: directInterfacesDescription)
+                    ConfigRow(
+                        label: "Active Source",
+                        value: viewModel.directActiveSource?.interfaceDescription
+                    )
+                    HStack {
+                        Text("Direct Lockdown")
+                        Spacer()
+                        Text(viewModel.directReachable ? "Reachable" : "Unreachable")
+                            .foregroundColor(viewModel.directReachable ? .green : .secondary)
+                    }
+                    HStack {
+                        Text("Direct Relay")
+                        Spacer()
+                        Text(viewModel.directProxyRunning ? "Running" : "Stopped")
+                            .foregroundColor(viewModel.directProxyRunning ? .green : .secondary)
+                    }
+                    ConfigRow(
+                        label: "Pairing File",
+                        value: viewModel.isDirectPairingAvailable ? "Classic Lockdown" : "Lockdown record required"
+                    )
                     HStack {
                         Text("Active Protocol")
                         Spacer()
@@ -169,6 +201,67 @@ struct HealthCheckView: View {
         .task {
             await viewModel.observeMetrics()
         }
+    }
+
+    private var readyDescription: String {
+        switch viewModel.connectionMode {
+        case .localVPN:
+            return "All requirements met. Local device pairing & VPN tunnel active."
+        case .remoteServer:
+            return "All requirements met. Local device pairing & Remote server connection active."
+        case .directLockdown:
+            return "All requirements met. Direct Lockdown is active — no LocalDevVPN required."
+        }
+    }
+
+    private var networkSubtitle: String {
+        switch viewModel.connectionMode {
+        case .localVPN, .remoteServer:
+            return viewModel.networkSatisfied == nil ? "Unknown" : (viewModel.isWifiSatisfied ? "Wi-Fi Active" : "No Connection")
+        case .directLockdown:
+            if let candidate = viewModel.directCandidates.first {
+                return "\(candidate.role.title) (\(candidate.name)) available"
+            }
+            return "Wi-Fi or Personal Hotspot required"
+        }
+    }
+
+    private var directLockdownSubtitle: String {
+        if !viewModel.directProxyRunning {
+            return "Direct relay is not running"
+        }
+        if let active = viewModel.directActiveSource {
+            return "Connected via \(active.role.title) (\(active.name))"
+        }
+        if let candidate = viewModel.directCandidates.first {
+            return "Unreachable via \(candidate.interfaceDescription)"
+        }
+        return "Join Wi-Fi or turn on Personal Hotspot"
+    }
+
+    private var directLockdownSatisfied: Bool? {
+        guard viewModel.directProxyRunning, !viewModel.directCandidates.isEmpty else { return false }
+        return viewModel.directReachable
+    }
+
+    private var pairingSubtitle: String {
+        if viewModel.connectionMode == .directLockdown && !viewModel.isDirectPairingAvailable {
+            return "Classic Lockdown record required"
+        }
+        if viewModel.isPairingFileVerified {
+            return "Verified"
+        }
+        if viewModel.isPairingFileLoaded {
+            return "Loaded (Connection down)"
+        }
+        return "Unverified / Missing"
+    }
+
+    private var directInterfacesDescription: String? {
+        guard !viewModel.directCandidates.isEmpty else { return nil }
+        return viewModel.directCandidates
+            .map { "\($0.interfaceDescription) — \($0.role.title)" }
+            .joined(separator: ", ")
     }
 }
 

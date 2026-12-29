@@ -9,6 +9,22 @@
 import SwiftUI
 import Combine
 
+enum ConnectionTransport: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case localVPN
+    case remoteServer
+    case directLockdown
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .localVPN: return "Local VPN"
+        case .remoteServer: return "Remote Endpoint"
+        case .directLockdown: return "Direct (No VPN)"
+        }
+    }
+}
+
 final class ConnectionConfig: ObservableObject {
     static let shared = ConnectionConfig()
 
@@ -34,9 +50,31 @@ final class ConnectionConfig: ObservableObject {
     @Published var remotePeerIp: String?
     @Published var remoteReachable: Bool = false
 
-    @Published var useLocalVPN: Bool = useLocalVPNStorage {
-        didSet { Self.useLocalVPNStorage = useLocalVPN }
+    @Published var connectionTransport: ConnectionTransport = connectionTransportStorage {
+        didSet {
+            guard connectionTransport != oldValue else { return }
+            Self.connectionTransportStorage = connectionTransport
+            Self.useLocalVPNStorage = connectionTransport == .localVPN
+        }
     }
+
+    @Published var directLockdownSourcePreference: DirectLockdownSourcePreference = directLockdownSourcePreferenceStorage {
+        didSet { Self.directLockdownSourcePreferenceStorage = directLockdownSourcePreference }
+    }
+
+    /// Kept for call sites that only care about the Local VPN choice.
+    var useLocalVPN: Bool {
+        get { connectionTransport == .localVPN }
+        set {
+            if newValue {
+                connectionTransport = .localVPN
+            } else if connectionTransport == .localVPN {
+                connectionTransport = .remoteServer
+            }
+        }
+    }
+
+    var useDirectLockdown: Bool { connectionTransport == .directLockdown }
 
     @Published var wireguardServerHost: String = wireguardServerHostStorage {
         didSet { Self.wireguardServerHostStorage = wireguardServerHost }
@@ -59,6 +97,36 @@ final class ConnectionConfig: ObservableObject {
     private static var useLocalVPNStorage: Bool {
         get { UserDefaults.standard.useLocalVPN }
         set { UserDefaults.standard.useLocalVPN = newValue }
+    }
+
+    private static var connectionTransportStorage: ConnectionTransport {
+        get {
+            if let raw = UserDefaults.standard.string(forKey: "ConnectionTransport"),
+               let transport = ConnectionTransport(rawValue: raw) {
+                return transport
+            }
+            // Migrate installs that only have the old Use Local VPN switch.
+            if UserDefaults.standard.object(forKey: "useLocalVPN") != nil {
+                return UserDefaults.standard.useLocalVPN ? .localVPN : .remoteServer
+            }
+            return .localVPN
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: "ConnectionTransport")
+        }
+    }
+
+    private static var directLockdownSourcePreferenceStorage: DirectLockdownSourcePreference {
+        get {
+            if let raw = UserDefaults.standard.string(forKey: "DirectLockdownSourcePreference"),
+               let preference = DirectLockdownSourcePreference(rawValue: raw) {
+                return preference
+            }
+            return .automatic
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: "DirectLockdownSourcePreference")
+        }
     }
 
     private static var wireguardServerHostStorage: String {

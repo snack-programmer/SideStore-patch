@@ -57,7 +57,8 @@ struct AnimatedCheckmarkView: View {
 struct ConnectionConfigView: View {
     @Environment(\.presentationMode) var presentationMode
     @ObservedObject private var config = ConnectionConfig.shared
-    @State private var draftUseLocalVPN: Bool = ConnectionConfig.shared.useLocalVPN
+    @State private var draftConnectionTransport: ConnectionTransport = ConnectionConfig.shared.connectionTransport
+    @State private var draftDirectLockdownSourcePreference: DirectLockdownSourcePreference = ConnectionConfig.shared.directLockdownSourcePreference
     @State private var draftOverrideTunnelPeerIp: String = ConnectionConfig.shared.overrideTunnelPeerIp
     @State private var draftRemoteServerIp: String = ConnectionConfig.shared.remoteServerIp
     @State private var draftRemotePairingPortOverride: String = ""
@@ -73,10 +74,14 @@ struct ConnectionConfigView: View {
         ZStack {
             List {
                 Section {
-                    Toggle("Use Local VPN", isOn: $draftUseLocalVPN)
+                    Picker("Connection Mode", selection: $draftConnectionTransport) {
+                        ForEach(ConnectionTransport.allCases) { transport in
+                            Text(transport.title).tag(transport)
+                        }
+                    }
                 }
 
-                if draftUseLocalVPN {
+                if draftConnectionTransport == .localVPN {
                     Section(header: Text("Auto Discovered from network")) {
                         Group {
                             networkConfigRow(label: "Tunnel IP", text: Binding<String?>(get: { config.formattedTunnelIface }, set: { _ in }), editable: false)
@@ -126,7 +131,7 @@ struct ConnectionConfigView: View {
                             Text("'Device IP' and 'RemotePair Port' are optional and if specified should match exactly as in the target VPN's config or Leave empty to prefer auto-discovery/default port \(String(AppConstants.Minimuxer.remotePairingPort)).")
                         }
                     }
-                } else {
+                } else if draftConnectionTransport == .remoteServer {
                     Section {
                         networkConfigRow(
                             label: "Device IP",
@@ -155,9 +160,49 @@ struct ConnectionConfigView: View {
                             Text("'Device IP' is mandatory. 'RemotePair Port' is optional (prefers auto-discovery or default \(String(AppConstants.Minimuxer.remotePairingPort)).")
                         }
                     }
+                } else {
+                    Section {
+                        Picker("Preferred Source", selection: $draftDirectLockdownSourcePreference) {
+                            ForEach(DirectLockdownSourcePreference.allCases) { preference in
+                                Text(preference.title).tag(preference)
+                            }
+                        }
+
+                        let sources = DirectLockdownTransport.candidates(preference: draftDirectLockdownSourcePreference)
+                        if let source = sources.first {
+                            networkConfigRow(
+                                label: "Detected Interface",
+                                text: Binding<String?>(get: { source.interfaceDescription }, set: { _ in }),
+                                editable: false
+                            )
+                        } else {
+                            networkConfigRow(
+                                label: "Detected Interface",
+                                text: Binding<String?>(get: { "Wi-Fi or Personal Hotspot required" }, set: { _ in }),
+                                editable: false,
+                                textColor: .orange
+                            )
+                        }
+
+                        let hasLockdownPairing = DirectLockdownManager.hasLockdownPairingFile()
+                        networkConfigRow(
+                            label: "Pairing File",
+                            text: Binding<String?>(
+                                get: { hasLockdownPairing ? "Classic Lockdown" : "Lockdown record required" },
+                                set: { _ in }
+                            ),
+                            editable: false,
+                            textColor: hasLockdownPairing ? .green : .orange
+                        )
+                    } header: {
+                        Text("Direct Lockdown")
+                    } footer: {
+                        Text("Connects to this iPhone's own lockdownd through its Wi-Fi or Personal Hotspot IPv4 address. LocalDevVPN is not needed. Personal Hotspot can be used on cellular data; pure cellular without a hotspot and Airplane Mode are not supported. A classic Lockdown pairing record is required (Remote Pairing-only files cannot use this mode).")
+                    }
                 }
 
-                if UserDefaults.standard.enableEMPforWireguard || UserDefaults.standard.alwaysShowWireGuardConfig {
+                if draftConnectionTransport != .directLockdown,
+                   UserDefaults.standard.enableEMPforWireguard || UserDefaults.standard.alwaysShowWireGuardConfig {
                     Section {
                         networkConfigRow(
                             label: "Bind Host / IP",
@@ -187,7 +232,8 @@ struct ConnectionConfigView: View {
             }
             .disabled(showConfirmDialog)
             .onAppear {
-                draftUseLocalVPN = config.useLocalVPN
+                draftConnectionTransport = config.connectionTransport
+                draftDirectLockdownSourcePreference = config.directLockdownSourcePreference
                 draftOverrideTunnelPeerIp = config.overrideTunnelPeerIp
                 draftRemoteServerIp = config.remoteServerIp
                 let portOverride = UserDefaults.standard.remotePairingPortOverride
@@ -268,7 +314,7 @@ struct ConnectionConfigView: View {
     private func validateInputs() -> String? {
         let acceptIPv6 = UserDefaults.standard.acceptIPv6ConnectionConfig
 
-        if draftUseLocalVPN {
+        if draftConnectionTransport == .localVPN {
             let overridePeer = draftOverrideTunnelPeerIp.trimmingCharacters(in: .whitespacesAndNewlines)
             if !overridePeer.isEmpty && isIPv6Address(overridePeer) {
                 guard acceptIPv6 else {
@@ -278,7 +324,7 @@ struct ConnectionConfigView: View {
                     return "Invalid IPv6 address for Device IP."
                 }
             }
-        } else {
+        } else if draftConnectionTransport == .remoteServer {
             let remoteIp = draftRemoteServerIp.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !remoteIp.isEmpty else {
                 return "Device IP is mandatory for Remote Endpoint mode."
@@ -291,8 +337,12 @@ struct ConnectionConfigView: View {
                     return "Invalid IPv6 address for Device IP."
                 }
             }
+        } else {
+            guard DirectLockdownManager.hasLockdownPairingFile() else {
+                return "Direct (No VPN) requires a classic Lockdown pairing file. A Remote Pairing-only file cannot connect to lockdownd without a VPN. Import a lockdown pairing file made on a computer, or choose another Connection Mode."
+            }
         }
-        if minimuxer.gateway.pairingFileType == .rppairing {
+        if draftConnectionTransport != .directLockdown, minimuxer.gateway.pairingFileType == .rppairing {
             let portStr = draftRemotePairingPortOverride.trimmingCharacters(in: .whitespacesAndNewlines)
             if !portStr.isEmpty {
                 guard let port = UInt16(portStr), port > 0 else {
@@ -300,7 +350,8 @@ struct ConnectionConfigView: View {
                 }
             }
         }
-        if UserDefaults.standard.enableEMPforWireguard || UserDefaults.standard.alwaysShowWireGuardConfig {
+        if draftConnectionTransport != .directLockdown,
+           UserDefaults.standard.enableEMPforWireguard || UserDefaults.standard.alwaysShowWireGuardConfig {
             let host = draftWireGuardServerHost.trimmingCharacters(in: .whitespaces)
             guard !host.isEmpty else {
                 return "Bind Host / IP cannot be empty."
@@ -326,12 +377,14 @@ struct ConnectionConfigView: View {
             self.showValidationErrorAlert = true
             return
         }
-        config.useLocalVPN = draftUseLocalVPN
+        let previousTransport = config.connectionTransport
+        config.connectionTransport = draftConnectionTransport
+        config.directLockdownSourcePreference = draftDirectLockdownSourcePreference
         config.overrideTunnelPeerIp = draftOverrideTunnelPeerIp
         config.remoteServerIp = draftRemoteServerIp
         config.wireguardServerHost = draftWireGuardServerHost.trimmingCharacters(in: .whitespaces)
         config.wireguardServerPort = UInt16(draftWireGuardServerPort)!
-        if minimuxer.gateway.pairingFileType == .rppairing {
+        if draftConnectionTransport != .directLockdown, minimuxer.gateway.pairingFileType == .rppairing {
             let portStr = draftRemotePairingPortOverride.trimmingCharacters(in: .whitespacesAndNewlines)
             if let port = Int(portStr), port > 0 && port <= 65535 {
                 UserDefaults.standard.remotePairingPortOverride = port
@@ -339,9 +392,21 @@ struct ConnectionConfigView: View {
                 UserDefaults.standard.remotePairingPortOverride = 0
             }
             syncMinimuxerBackendFromUserDefaults()
-            try? await fetchUDID(forceLive: true)
+            _ = try? await fetchUDID(forceLive: true)
         }
-        await bindConnectionConfig()
+        let requiresRestart = previousTransport == .directLockdown
+            || config.connectionTransport == .directLockdown
+        if requiresRestart {
+            do {
+                try await restartMinimuxerForConnectionConfigChange()
+            } catch {
+                self.validationError = error.localizedDescription
+                self.showValidationErrorAlert = true
+                return
+            }
+        } else {
+            await bindConnectionConfig()
+        }
         showConfirmDialog = true
     }
     
