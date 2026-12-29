@@ -15,4 +15,6 @@ struct OperationEntitlements {
         .increasedMemoryLimit           : ALTEntitlement.increasedMemoryLimit,
         .extendedVirtualAddressing      : ALTEntitlement.extendedVirtualAddressing
     ]
+
+    static let memoryCapabilities: [ALTAppIDCapability] = ALTAppIDCapability.sideStoreMemoryDefaults
 }

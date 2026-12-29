@@ -183,6 +183,16 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
         self.debugLog("[FetchProvisioningProfiles] Updating app groups for App ID \(updatedAppID.bundleIdentifier)...")
         let groupAppID = try await self.updateAppGroups(for: updatedAppID, targetAppBundle: targetAppBundle, team: team)
         
+        let capabilityResults = try await DeveloperPortalProxy.shared.enableAppIDCapabilities(
+            OperationEntitlements.memoryCapabilities,
+            for: groupAppID,
+            team: team
+        )
+        for result in capabilityResults {
+            let suffix = result.ok ? "" : " error=\(result.error)"
+            self.debugLog("[FetchProvisioningProfiles] Memory capability \(result.capability) ok=\(result.ok)\(suffix)")
+        }
+        
         verboseLog(targetAppBundle.dumpMachOInfo())
         self.debugLog("[FetchProvisioningProfiles] Fetching provisioning profile from Apple for App ID \(groupAppID.bundleIdentifier)...")
         let profile = try await DeveloperPortalProxy.shared.downloadProvisioningProfile(for: groupAppID, deviceType: DeveloperPortalProxy.currentDeviceType, team: team)
@@ -249,6 +259,12 @@ private extension FetchProvisioningProfilesOperation{
         for (key, value) in entitlements {
             guard let feature = ALTFeature(entitlement: ALTEntitlement(rawValue: key)) else { 
                 continue 
+            }
+            switch feature {
+            case .increasedMemoryLimit, .extendedVirtualAddressing, .increasedDebuggingMemoryLimit:
+                continue
+            default:
+                break
             }
             let isEnabled = (value as? [Any])?.isEmpty == false || (value as? Bool) ?? true
             

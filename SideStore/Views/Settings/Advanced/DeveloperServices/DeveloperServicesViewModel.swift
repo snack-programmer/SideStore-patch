@@ -167,6 +167,28 @@ class DeveloperServicesViewModel: ObservableObject {
         }
     }
 
+    func enableMemoryCapabilities(for appID: ALTAppID) async -> Bool {
+        self.isActionLoading = true
+        defer { self.isActionLoading = false }
+        do {
+            let results = try await DeveloperPortalProxy.shared.enableAppIDCapabilities(for: appID)
+            let failures = results.filter { !$0.ok }
+            debugLog("[DeveloperServices] enableMemoryCapabilities for \(appID.identifier): \(results.filter { $0.ok }.count)/\(results.count) succeeded")
+            await self.fetchAppIDs()
+            if failures.isEmpty {
+                self.showToastMessage("Enabled memory capabilities for '\(appID.name)'")
+                return true
+            } else {
+                self.errorMessage = failures.map { "\($0.capability): \($0.error)" }.joined(separator: "\n")
+                return false
+            }
+        } catch {
+            debugLog("[DeveloperServices] enableMemoryCapabilities failed: \(error)")
+            self.errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     func downloadProfile(for appID: ALTAppID, type: ALTProfileType? = nil, presentingViewController: UIViewController? = nil) async -> Bool {
         self.isActionLoading = true
         defer { self.isActionLoading = false }

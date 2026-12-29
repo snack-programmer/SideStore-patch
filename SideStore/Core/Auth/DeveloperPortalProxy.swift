@@ -119,6 +119,15 @@ public class DeveloperPortalProxy {
     }
 
     @discardableResult
+    public func enableAppIDCapabilities(_ capabilities: [ALTAppIDCapability] = ALTAppIDCapability.sideStoreMemoryDefaults,
+                                        for appID: ALTAppID,
+                                        team: ALTTeam? = nil) async throws -> [ALTAppIDCapabilityResult] {
+        let session = try await self.getSession()
+        let team = try await self.getTeam(team)
+        return try await ALTAppleAPI.shared.enableAppIDCapabilities(capabilities, for: appID, team: team, session: session)
+    }
+
+    @discardableResult
     public func deleteAppID(_ appID: ALTAppID, team: ALTTeam? = nil) async throws -> Bool {
         let session = try await self.getSession()
         let team = try await self.getTeam(team)

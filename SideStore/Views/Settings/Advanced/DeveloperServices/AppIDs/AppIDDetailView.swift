@@ -17,6 +17,7 @@ struct AppIDDetailView: View {
     @State private var selectedGroupIDs: Set<String> = []
     @State private var hasModifiedGroups = false
     @State private var isSavingGroups = false
+    @State private var isEnablingMemoryCapabilities = false
 
     init(appID: ALTAppID, viewModel: DeveloperServicesViewModel, presentingViewController: UIViewController? = nil) {
         self.appID = appID
@@ -62,6 +63,40 @@ struct AppIDDetailView: View {
                         }
                     }
                 }
+            }
+
+            Section(header: Text("Memory Capabilities"), footer: Text("Memory capabilities may not appear in the features list above. Enabling them again is harmless.")) {
+                ForEach(ALTAppIDCapability.sideStoreMemoryDefaults, id: \.rawValue) { capability in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(displayName(for: capability))
+                                .font(.subheadline)
+                            Text(capability.rawValue)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+
+                SwiftUI.Button {
+                    Task {
+                        isEnablingMemoryCapabilities = true
+                        _ = await viewModel.enableMemoryCapabilities(for: currentAppID)
+                        isEnablingMemoryCapabilities = false
+                    }
+                } label: {
+                    HStack {
+                        Spacer()
+                        if isEnablingMemoryCapabilities {
+                            ProgressView()
+                                .padding(.trailing, 8)
+                        }
+                        Text("Enable Memory Capabilities")
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                }
+                .disabled(isEnablingMemoryCapabilities)
             }
 
             Section(header: Text("Associated App Groups"), footer: Text("Select the App Groups to associate with this App ID, then tap Save.")) {
@@ -176,6 +211,14 @@ struct AppIDDetailView: View {
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter.string(from: date)
+    }
+
+    private func displayName(for capability: ALTAppIDCapability) -> String {
+        switch capability {
+        case .increasedMemoryLimit: return "Increased Memory Limit"
+        case .extendedVirtualAddressing: return "Extended Virtual Addressing"
+        case .increasedDebuggingMemoryLimit: return "Increased Debugging Memory Limit"
+        }
     }
 
     private func displayName(for feature: Feature) -> String {
