@@ -76,102 +76,28 @@ public final class PairingFileManagementViewModel: ObservableObject {
     }
 
     public func handleImportResult(_ result: Result<URL, Error>) {
+        let target = targetImportMode
+        targetImportMode = nil
+        guard let target else {
+            activeAlert = .importError("Select the Lockdown or Remote Pairing card before importing a pairing file.")
+            return
+        }
         switch result {
+        case .failure(let error):
+            activeAlert = .importError(error.localizedDescription)
         case .success(let url):
-            guard let (_, parsed) = try? PairingFileManager.shared.inspectPairingFile(from: url) else {
-                do {
-                    try PairingFileManager.shared.importPairingFile(from: url, preferred: targetImportMode)
-                    targetImportMode = nil
-                    refresh()
-                } catch {
-                    activeAlert = .importError("Failed to import pairing file: \(error.localizedDescription)")
-                }
-                return
-            }
-
-            let savedPref = preferredProtocol ?? targetImportMode
-            if let saved = savedPref, parsed.mode != saved {
-                presentProtocolMismatchAlert(saved: saved, provided: parsed.mode, url: url)
-                return
-            }
-
             do {
-                try PairingFileManager.shared.importPairingFile(from: url, preferred: parsed.mode)
-                targetImportMode = nil
+                let (_, parsed) = try PairingFileManager.shared.inspectPairingFile(from: url)
+                guard parsed.mode == target else {
+                    activeAlert = .importError("This is a \(parsed.mode.rawValue) pairing file. Classic Lockdown and Remote Pairing files are stored and imported separately; use the \(target == .lockdown ? "Classic Lockdown" : "Remote Pairing") card.")
+                    return
+                }
+                try PairingFileManager.shared.importPairingFile(from: url, preferred: target)
                 refresh()
             } catch {
                 activeAlert = .importError("Failed to import pairing file: \(error.localizedDescription)")
             }
-        case .failure(let error):
-            activeAlert = .importError(error.localizedDescription)
         }
-    }
-
-    public func confirmProtocolMismatch(url: URL, newProtocol: PairingProtocol) {
-        do {
-            PairingFileManager.shared.preferredProtocol = newProtocol
-            try PairingFileManager.shared.importPairingFile(from: url, preferred: newProtocol)
-            targetImportMode = nil
-            refresh()
-        } catch {
-            activeAlert = .importError("Failed to import pairing file: \(error.localizedDescription)")
-        }
-    }
-
-    public func importOnly(url: URL, mode: PairingProtocol) {
-        do {
-            try PairingFileManager.shared.importPairingFile(from: url, preferred: mode)
-            targetImportMode = nil
-            refresh()
-        } catch {
-            activeAlert = .importError("Failed to import pairing file: \(error.localizedDescription)")
-        }
-    }
-
-    @MainActor
-    public func presentProtocolMismatchAlert(
-        saved: PairingProtocol,
-        provided: PairingProtocol,
-        url: URL
-    ) {
-        guard let topVC = UIApplication.shared.topViewController() else { return }
-
-        let title = NSLocalizedString("Protocol Mismatch", comment: "")
-        let message = String(
-            format: NSLocalizedString(
-                "Your saved preference is **%@**, but the provided pairing file is **%@**.\n\nDo you want to switch and accept **%@** as your preferred protocol, or load it without changing your preference?",
-                comment: ""
-            ),
-            saved.rawValue,
-            provided.rawValue,
-            provided.rawValue
-        )
-
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
-        alert.setMarkdownMessage(message)
-
-        alert.addAction(UIAlertAction(
-            title: String(format: NSLocalizedString("Switch to %@", comment: ""), provided.rawValue),
-            style: .default
-        ) { [weak self] _ in
-            self?.confirmProtocolMismatch(url: url, newProtocol: provided)
-        })
-
-        alert.addAction(UIAlertAction(
-            title: NSLocalizedString("Load Only", comment: ""),
-            style: .default
-        ) { [weak self] _ in
-            self?.importOnly(url: url, mode: provided)
-        })
-
-        alert.addAction(UIAlertAction(
-            title: NSLocalizedString("Cancel", comment: ""),
-            style: .cancel
-        ) { [weak self] _ in
-            self?.targetImportMode = nil
-        })
-
-        topVC.present(alert, animated: true)
     }
 
     public func activate(proto: PairingProtocol) async {

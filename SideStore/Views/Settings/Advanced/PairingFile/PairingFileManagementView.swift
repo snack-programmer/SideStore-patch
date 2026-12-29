@@ -178,6 +178,12 @@ struct PairingFileManagementView: View {
                     pairingFileCard(for: proto)
                 }
             }
+
+            Text("Classic Lockdown and Remote Pairing are stored in two separate files. Import each file from its own card; importing one does not overwrite or merge the other.")
+                .font(.system(size: 12))
+                .foregroundColor(Color.white.opacity(0.5))
+                .padding(.horizontal, 4)
+                .padding(.top, 4)
         }
     }
 
@@ -361,7 +367,7 @@ struct PairingFileManagementView: View {
                 .font(.system(size: 22))
                 .foregroundColor(Color.white.opacity(0.3))
 
-            Text(proto == .rppairing ? "Remote Pairing File" : "Lockdown Pairing File")
+            Text(proto == .rppairing ? "Import Remote Pairing File" : "Import Classic Lockdown Pairing File")
                 .font(.system(size: 16, weight: .bold))
                 .foregroundColor(Color.white.opacity(0.8))
 
