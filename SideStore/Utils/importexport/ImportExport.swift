@@ -76,11 +76,12 @@ class ImportExport {
         }
 
         let applePasswordToInclude = includeApplePassword ? AuthManager.shared.password : nil
+        let anisetteSerialNumber = AnisetteConfigManager.shared.anisetteSerialNumber
         let account: ImportedAccount
         if let certPass = activeCert.password {
-            account = ImportedAccount(version: ImportedAccount.currentVersion, email: email, password: applePasswordToInclude, certificateData: activeCert.p12Data, certificatePassword: certPass, anisetteIdentifier: identifier, anisetteAdiBlob: adiPB)
+            account = ImportedAccount(version: ImportedAccount.currentVersion, email: email, password: applePasswordToInclude, certificateData: activeCert.p12Data, certificatePassword: certPass, anisetteIdentifier: identifier, anisetteAdiBlob: adiPB, anisetteSerialNumber: anisetteSerialNumber)
         } else {
-            account = ImportedAccount(version: ImportedAccount.currentVersion, email: email, password: applePasswordToInclude, certificateData: activeCert.p12Data, anisetteIdentifier: identifier, anisetteAdiBlob: adiPB)
+            account = ImportedAccount(version: ImportedAccount.currentVersion, email: email, password: applePasswordToInclude, certificateData: activeCert.p12Data, anisetteIdentifier: identifier, anisetteAdiBlob: adiPB, anisetteSerialNumber: anisetteSerialNumber)
         }
 
         let jsonData = try Foundation.JSONEncoder().encode(account)
@@ -125,6 +126,7 @@ class ImportExport {
             }
             AnisetteConfigManager.shared.anisetteAdiBlob = account.anisetteAdiBlob
             AnisetteConfigManager.shared.anisetteIdentifier = account.anisetteIdentifier
+            AnisetteConfigManager.shared.anisetteSerialNumber = account.anisetteSerialNumber
             
             let altCert = try CertificateManager.parse(account.certificateData, password: account.certificatePassword)
             try CertificateManager.shared.setActiveCertificate(altCert)
@@ -269,10 +271,11 @@ extension ImportExport {
               let adiPB = AnisetteConfigManager.shared.anisetteAdiBlob else {
             return nil
         }
+        let serial = AnisetteConfigManager.shared.anisetteSerialNumber
         if let certPass = activeCert.password {
-            return ImportedAccount(version: ImportedAccount.currentVersion, email: email, password: passwordStr, certificateData: activeCert.p12Data, certificatePassword: certPass, anisetteIdentifier: identifier, anisetteAdiBlob: adiPB)
+            return ImportedAccount(version: ImportedAccount.currentVersion, email: email, password: passwordStr, certificateData: activeCert.p12Data, certificatePassword: certPass, anisetteIdentifier: identifier, anisetteAdiBlob: adiPB, anisetteSerialNumber: serial)
         } else {
-            return ImportedAccount(version: ImportedAccount.currentVersion, email: email, password: passwordStr, certificateData: activeCert.p12Data, anisetteIdentifier: identifier, anisetteAdiBlob: adiPB)
+            return ImportedAccount(version: ImportedAccount.currentVersion, email: email, password: passwordStr, certificateData: activeCert.p12Data, anisetteIdentifier: identifier, anisetteAdiBlob: adiPB, anisetteSerialNumber: serial)
         }
     }
 
@@ -288,6 +291,7 @@ extension ImportExport {
         AuthManager.shared.password = account.password
         AnisetteConfigManager.shared.anisetteAdiBlob = account.anisetteAdiBlob
         AnisetteConfigManager.shared.anisetteIdentifier = account.anisetteIdentifier
+        AnisetteConfigManager.shared.anisetteSerialNumber = account.anisetteSerialNumber
         
         let altCert = try CertificateManager.parse(account.certificateData, password: account.certificatePassword)
         try CertificateManager.shared.setActiveCertificate(altCert)

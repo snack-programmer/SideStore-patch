@@ -23,6 +23,7 @@ struct ImportedAccount: Codable {
     let certificatePassword: String?
     let anisetteIdentifier: String
     let anisetteAdiBlob: String
+    let anisetteSerialNumber: String?
 
     var certificateType: CertificateEncryptionType {
         certificatePassword != nil ? .encrypted : .unencrypted
@@ -37,6 +38,7 @@ struct ImportedAccount: Codable {
         case certificatePassword
         case anisetteIdentifier
         case anisetteAdiBlob
+        case anisetteSerialNumber
 
         // Legacy (pre 2.0) fallback keys
         case legacyCert = "cert"
@@ -53,7 +55,8 @@ struct ImportedAccount: Codable {
         certificateData: Data,
         certificatePassword: String,
         anisetteIdentifier: String,
-        anisetteAdiBlob: String
+        anisetteAdiBlob: String,
+        anisetteSerialNumber: String? = nil
     ) {
         self.version = version
         self.email = email
@@ -62,6 +65,7 @@ struct ImportedAccount: Codable {
         self.certificatePassword = certificatePassword
         self.anisetteIdentifier = anisetteIdentifier
         self.anisetteAdiBlob = anisetteAdiBlob
+        self.anisetteSerialNumber = anisetteSerialNumber
     }
 
     // Unencrypted Initializer (No passphrase)
@@ -71,7 +75,8 @@ struct ImportedAccount: Codable {
         password: String?,
         certificateData: Data,
         anisetteIdentifier: String,
-        anisetteAdiBlob: String
+        anisetteAdiBlob: String,
+        anisetteSerialNumber: String? = nil
     ) {
         self.version = version
         self.email = email
@@ -80,6 +85,7 @@ struct ImportedAccount: Codable {
         self.certificatePassword = nil
         self.anisetteIdentifier = anisetteIdentifier
         self.anisetteAdiBlob = anisetteAdiBlob
+        self.anisetteSerialNumber = anisetteSerialNumber
     }
 
     init(from decoder: Decoder) throws {
@@ -126,6 +132,8 @@ struct ImportedAccount: Codable {
         } else {
             self.anisetteAdiBlob = try container.decode(String.self, forKey: .legacyAdiPB)
         }
+
+        self.anisetteSerialNumber = try container.decodeIfPresent(String.self, forKey: .anisetteSerialNumber)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -138,5 +146,6 @@ struct ImportedAccount: Codable {
         try container.encodeIfPresent(certificatePassword, forKey: .certificatePassword)
         try container.encode(anisetteIdentifier, forKey: .anisetteIdentifier)
         try container.encode(anisetteAdiBlob, forKey: .anisetteAdiBlob)
+        try container.encodeIfPresent(anisetteSerialNumber, forKey: .anisetteSerialNumber)
     }
 }

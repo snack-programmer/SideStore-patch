@@ -62,10 +62,6 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
         """)
     }
 
-    private func getAnisetteData() async throws -> ALTAnisetteData {
-        try await AnisetteProvider.fetch(handler: self.anisetteServerHandler)
-    }
-    
     // Main Pipeline Execution
     override func execute(parentProgress: Progress?) async throws -> SignInResult {
         let startTime = CFAbsoluteTimeGetCurrent()
@@ -144,31 +140,150 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
     
     private func signIn(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
         self.appleIDEmailAddress = appleID
-        
-        let anisetteData = try await self.getAnisetteData()
-        let handler = self.signInHandler
-        
-        let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
 
-        let (account, session) = try await AuthManager.shared.signIn(
-            appleID: appleID,
-            password: password,
-            anisetteData: anisetteData,
-            xcodeVersion: xcodeVersion,
-            accountRepairHandler: { url, message in
-                await handler.accountRepair(url: url, message: message)
-            },
-            verificationHandler: { request in
-                try await handler.verificationCode(for: request)
+        let handler = self.signInHandler
+        let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
+        let state = AnisetteProvider.SignInState()
+        let autoRotationEnabled = !UserDefaults.standard.disableAnisetteRotation
+        let useOnDeviceAnisette = UserDefaults.standard.useOnDeviceAnisette
+
+        func authenticate(_ anisetteData: ALTAnisetteData) async throws -> (ALTAccount, ALTAppleAPISession) {
+            try await AuthManager.shared.signIn(
+                appleID: appleID,
+                password: password,
+                anisetteData: anisetteData,
+                xcodeVersion: xcodeVersion,
+                accountRepairHandler: { url, message in
+                    await handler.accountRepair(url: url, message: message)
+                },
+                verificationHandler: { request in
+                    try await handler.verificationCode(for: request)
+                }
+            )
+        }
+
+        var lastError: Error?
+        var sawEnvironmentMismatch = false
+
+        if useOnDeviceAnisette {
+            for identityIndex in 1...AnisetteSignInPolicy.maxIdentitiesPerServer {
+                let anisetteData: ALTAnisetteData
+                do {
+                    anisetteData = try await AnisetteProvider.fetchForSignIn(
+                        server: nil,
+                        state: state,
+                        handler: self.anisetteServerHandler
+                    ).data
+                } catch {
+                    lastError = error
+                    break
+                }
+
+                do {
+                    let result = try await authenticate(anisetteData)
+                    return finishSignIn(result.0, result.1, appleID: appleID, password: password)
+                } catch {
+                    guard AnisetteSignInPolicy.isAppleEnvironmentMismatch(error) else { throw error }
+                    lastError = error
+                    sawEnvironmentMismatch = true
+                    refuseIdentity(state: state, attempt: identityIndex)
+                }
             }
+
+            if sawEnvironmentMismatch {
+                throw AnisetteSignInError.environmentMismatch(autoRotationEnabled: autoRotationEnabled)
+            }
+            throw lastError ?? SideSign.AnisetteError.allServersFailed
+        }
+
+        let items = await AnisetteServersManager.shared.getActiveServerItems()
+        guard !items.isEmpty else {
+            throw SideSign.AnisetteError.noServersConfigured
+        }
+
+        let lastServer = UserDefaults.standard.menuAnisetteURL
+        let selected = items.first {
+            AnisetteServerPolicy.normalized($0.address) == AnisetteServerPolicy.normalized(lastServer)
+        }?.address ?? items[0].address
+        let failing = AnisetteServerPolicy.RecentFailures.addresses()
+        var candidates: [String]
+        if autoRotationEnabled {
+            candidates = AnisetteServerPolicy.candidates(pick: selected, servers: items, failing: failing)
+            if candidates.isEmpty {
+                candidates = items.map(\.address)
+            }
+        } else {
+            candidates = [selected]
+        }
+
+        var refusals = AnisetteServerPolicy.AppleRefusals(
+            servers: items,
+            oneDevice: await AnisetteConfigManager.shared.hasCustomClientInfo()
         )
-        
+
+        for (candidateIndex, address) in candidates.enumerated() {
+            if refusals.rulesOut(address) { continue }
+
+            var serverExhausted = false
+            for identityIndex in 1...AnisetteSignInPolicy.maxIdentitiesPerServer {
+                let anisetteData: ALTAnisetteData
+                do {
+                    anisetteData = try await AnisetteProvider.fetchForSignIn(
+                        server: address,
+                        state: state,
+                        handler: self.anisetteServerHandler
+                    ).data
+                } catch {
+                    lastError = error
+                    AnisetteServerPolicy.RecentFailures.record(address)
+                    break
+                }
+
+                do {
+                    let result = try await authenticate(anisetteData)
+                    return finishSignIn(result.0, result.1, appleID: appleID, password: password)
+                } catch {
+                    guard AnisetteSignInPolicy.isAppleEnvironmentMismatch(error) else { throw error }
+                    lastError = error
+                    sawEnvironmentMismatch = true
+                    refuseIdentity(state: state, attempt: identityIndex)
+                    if identityIndex == AnisetteSignInPolicy.maxIdentitiesPerServer {
+                        serverExhausted = true
+                    }
+                }
+            }
+
+            if serverExhausted {
+                refusals.recordMismatch(address)
+                let remaining = candidates[(candidateIndex + 1)...]
+                if remaining.isEmpty || refusals.rulesOutAll(remaining) { break }
+            }
+        }
+
+        if sawEnvironmentMismatch {
+            throw AnisetteSignInError.environmentMismatch(autoRotationEnabled: autoRotationEnabled)
+        }
+        throw lastError ?? SideSign.AnisetteError.allServersFailed
+    }
+
+    private func finishSignIn(_ account: ALTAccount,
+                              _ session: ALTAppleAPISession,
+                              appleID: String,
+                              password: String) -> (ALTAccount, ALTAppleAPISession) {
         AuthManager.shared.adsid = session.dsid
         AuthManager.shared.xcodeToken = session.authToken
         AuthManager.shared.currentAppleID = appleID
         AuthManager.shared.password = password
-        
         return (account, session)
+    }
+
+    private func refuseIdentity(state: AnisetteProvider.SignInState, attempt: Int) {
+        let previousSerial = AnisetteConfigManager.shared.rotateIdentityAfterRefusal()
+        if previousSerial == AppConstants.Anisette.provisioningSerialNumber {
+            state.serialRefusals += 1
+        }
+        SideSign.AnisetteDataManager.shared.clearCache()
+        debugLog("[SignInOperation] Apple refused this anisette identity (-29004); trying another (\(attempt + 1) of \(AnisetteSignInPolicy.maxIdentitiesPerServer))")
     }
 
 

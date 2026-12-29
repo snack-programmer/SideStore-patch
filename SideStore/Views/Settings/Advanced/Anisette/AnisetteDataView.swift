@@ -351,7 +351,7 @@ struct AnisetteDataView: View {
                                 title: "Serial Number",
                                 headerKey: "X-Apple-I-SRL-NO",
                                 text: $viewModel.customSerialNumber,
-                                placeholder: AppConstants.Anisette.defaultDeviceSerialNumber
+                                placeholder: AppConstants.Anisette.provisioningSerialNumber
                             )
                             
                             divider

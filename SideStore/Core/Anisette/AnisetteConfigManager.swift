@@ -55,6 +55,47 @@ public actor AnisetteConfigManager {
         get { Keychain.shared.adiPb }
         set { Keychain.shared.adiPb = newValue }
     }
+
+    public nonisolated var anisetteSerialNumber: String? {
+        get { Keychain.shared.anisetteSerialNumber }
+        set { Keychain.shared.anisetteSerialNumber = newValue }
+    }
+
+    public nonisolated var existingAdiBlobData: Data? {
+        guard let blob = anisetteAdiBlob, !blob.isEmpty else { return nil }
+        guard let data = Data(base64Encoded: blob, options: .ignoreUnknownCharacters), !data.isEmpty else { return nil }
+        return data
+    }
+
+    public nonisolated var hasProvisionedIdentity: Bool {
+        existingAdiBlobData != nil
+    }
+
+    @discardableResult
+    public nonisolated func rotateIdentityAfterRefusal() -> String? {
+        let previousSerial = anisetteSerialNumber
+        anisetteAdiBlob = nil
+        anisetteSerialNumber = nil
+        anisetteIdentifier = UUID().uuidString
+        return previousSerial
+    }
+
+    public func storeProvisionedIdentity(blob: Data, effectiveSerial: String?) {
+        anisetteAdiBlob = blob.base64EncodedString()
+        let customSerial = loadConfig().customSerialNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if customSerial?.isEmpty != false,
+           effectiveSerial == AppConstants.Anisette.provisioningSerialNumber {
+            anisetteSerialNumber = effectiveSerial
+        } else {
+            anisetteSerialNumber = nil
+        }
+    }
+
+    public func hasCustomClientInfo() -> Bool {
+        let config = loadConfig()
+        if UserDefaults.standard.customAnisetteClientInfo?.isEmpty == false { return true }
+        return config.clientInfo != AppConstants.Anisette.defaultClientInfo
+    }
     
     public func resolveDeviceIdentifier() -> UUID {
         if let storedId = anisetteIdentifier, !storedId.isEmpty {
@@ -153,7 +194,7 @@ public actor AnisetteConfigManager {
         )
     }
 
-    public func makeRequestHeaders() -> AnisetteRequestHeaders {
+    public func makeRequestHeaders(serialOverride: String? = nil) -> AnisetteRequestHeaders {
         let config = loadConfig()
         return AnisetteRequestHeaders().with {
             $0.clientInfo = config.clientInfo.isEmpty ? AppConstants.Anisette.defaultClientInfo : config.clientInfo
@@ -162,7 +203,13 @@ public actor AnisetteConfigManager {
             if let customDev = config.customDeviceID, !customDev.isEmpty { $0.deviceID = customDev }
             if let loc = config.customLocale, !loc.isEmpty { $0.locale = loc }
             if let tz = config.customTimeZone, !tz.isEmpty { $0.timeZone = tz }
-            if let serial = config.customSerialNumber, !serial.isEmpty { $0.serialNumber = serial }
+            let userSerial = config.customSerialNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let overrideSerial = serialOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let storedSerial = anisetteSerialNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let serial = [userSerial, overrideSerial, storedSerial, AppConstants.Anisette.defaultDeviceSerialNumber]
+                .compactMap { $0 }
+                .first { !$0.isEmpty }
+            if let serial, !serial.isEmpty { $0.serialNumber = serial }
             if let routing = config.customRoutingInfo, !routing.isEmpty { $0.routingInfo = routing }
         }
     }

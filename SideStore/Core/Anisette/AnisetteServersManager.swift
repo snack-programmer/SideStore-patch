@@ -89,6 +89,7 @@ public actor AnisetteServersManager {
             }
         }
 
+        items = applyingBuiltInDefaults(to: items)
         inMemoryServersCache = items
         return items
     }
@@ -115,6 +116,26 @@ public actor AnisetteServersManager {
     public func getActiveServerURLs() -> [String] {
         let servers = loadLocalServers()
         return servers.filter { !$0.isHidden }.map(\.address)
+    }
+
+    public func getActiveServerItems() -> [AnisetteServerItem] {
+        loadLocalServers().filter { !$0.isHidden }
+    }
+
+    private func applyingBuiltInDefaults(to items: [AnisetteServerItem]) -> [AnisetteServerItem] {
+        var merged = items.map { item in
+            var updated = item
+            updated.name = AnisetteServerPolicy.relabeled(name: item.name, address: item.address)
+            return updated
+        }
+        guard !isOfflineMode, !merged.isEmpty else { return merged }
+        for extra in AnisetteServerPolicy.extras {
+            let key = AnisetteServerPolicy.normalized(extra.address)
+            if !merged.contains(where: { AnisetteServerPolicy.normalized($0.address) == key }) {
+                merged.append(extra)
+            }
+        }
+        return merged
     }
 
     // MARK: - Offline File Mode State Keys
@@ -254,7 +275,7 @@ public actor AnisetteServersManager {
             inMemoryServersCache = nil
             let sourceURL = UserDefaults.standard.menuAnisetteList.isEmpty ? AnisetteServersManager.defaultSource : UserDefaults.standard.menuAnisetteList
             let remoteServers = try await fetchRemoteServers(serverSource: sourceURL)
-            let rawItems = remoteServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) }
+            let rawItems = applyingBuiltInDefaults(to: remoteServers.map { AnisetteServerItem(name: $0.name, address: $0.address, isHidden: false) })
             saveLocalServers(rawItems)
             return rawItems
         }
@@ -368,6 +389,7 @@ public actor AnisetteServersManager {
             mergedItems.append(AnisetteServerItem(name: newRemote.name, address: newRemote.address, isHidden: false))
         }
 
+        mergedItems = applyingBuiltInDefaults(to: mergedItems)
         saveLocalServers(mergedItems)
         return mergedItems
     }
