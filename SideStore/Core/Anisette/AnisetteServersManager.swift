@@ -72,7 +72,9 @@ public actor AnisetteServersManager {
 
         guard fileManager.fileExists(atPath: targetURL.path),
               let data = try? Data(contentsOf: targetURL) else {
-            return []
+            let fallback = applyingBuiltInDefaults(to: [])
+            inMemoryServersCache = fallback
+            return fallback
         }
 
         let decoder = Foundation.JSONDecoder()
@@ -128,7 +130,7 @@ public actor AnisetteServersManager {
             updated.name = AnisetteServerPolicy.relabeled(name: item.name, address: item.address)
             return updated
         }
-        guard !isOfflineMode, !merged.isEmpty else { return merged }
+        guard !isOfflineMode else { return merged }
         for extra in AnisetteServerPolicy.extras {
             let key = AnisetteServerPolicy.normalized(extra.address)
             if !merged.contains(where: { AnisetteServerPolicy.normalized($0.address) == key }) {

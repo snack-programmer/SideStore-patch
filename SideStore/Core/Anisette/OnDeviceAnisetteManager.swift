@@ -43,7 +43,7 @@ public actor OnDeviceAnisetteManager {
         provider.isReady()
     }
 
-    public func fetchAnisetteData(serialOverride: String? = nil) async throws -> ALTAnisetteData {
+    public func fetchAnisetteData() async throws -> ALTAnisetteData {
         debugLog("[OnDeviceAnisetteManager] [Fetch] Fetching on-device Anisette headers...")
 
         let identifierUUID = await AnisetteConfigManager.shared.resolveDeviceIdentifier()
@@ -58,7 +58,7 @@ public actor OnDeviceAnisetteManager {
             debugLog("[OnDeviceAnisetteManager] [Fetch] No existing adi.pb in Keychain -> local in-memory provisioning will be performed")
         }
 
-        let headers = await AnisetteConfigManager.shared.makeRequestHeaders(serialOverride: serialOverride)
+        let headers = await AnisetteConfigManager.shared.makeRequestHeaders()
 
         let sourceURLString = UserDefaults.standard.menuAnisetteList.isEmpty ? AnisetteServersManager.defaultSource : UserDefaults.standard.menuAnisetteList
         let sourceURL = URL(string: sourceURLString) ?? AppConstants.Anisette.defaultODAMetadataURL
@@ -74,7 +74,7 @@ public actor OnDeviceAnisetteManager {
         )
 
         if let freshBlob = newAdiPb {
-            await AnisetteConfigManager.shared.storeProvisionedIdentity(blob: freshBlob, effectiveSerial: headers.serialNumber)
+            AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
             debugLog("[OnDeviceAnisetteManager] [Fetch] Fresh local provisioning completed -> saved new adi.pb (\(freshBlob.count) bytes) to Keychain")
         }
 

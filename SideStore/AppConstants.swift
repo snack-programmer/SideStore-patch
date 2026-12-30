@@ -64,13 +64,12 @@ public enum AppConstants {
     public enum Anisette {
         public static let hiddenBaseDirectoryName     = ".anisette"
         public static let appSupportSubdirectory      = "SideStore"
-        public static let provisioningSerialNumber    = "C02000000000"
         public static let defaultDeviceSerialNumber   = "0"
         public static let defaultODAMetadataURL       = URL(string: "https://zzz.haus/oda.json")!
         public static var defaultODAMetadataURLString: String { defaultODAMetadataURL.absoluteString }
 
         // Proxied from upstream SideSign
-        public static let defaultClientInfo           = "<MacBookPro18,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+        public static let defaultClientInfo           = Constants.Anisette.defaultClientInfo
         public static let defaultUserAgent            = Constants.Anisette.defaultUserAgent
 
         public enum URLs {
@@ -98,6 +97,17 @@ public enum AppConstants {
         public enum Servers {
             public static let defaultSource        = "https://servers.sidestore.io/servers.json"
             public static let defaultServerURL     = "https://ani.iloader.app"
+            /// Servers known to run Apple's macOS library. Tried before the others, and used when no list could be loaded.
+            public static let preferredForSignIn   = [
+                "https://mac-ani.jkcoxson.com",
+                "https://ani.iloader.app",
+                "https://ani.jkcoxson.com",
+                "https://ani.sidestore.io",
+                "https://new.ani.sidestore.io",
+                "https://ani.sidestore.app",
+                "https://ani.sidestore.zip",
+                "https://ani.846969.xyz"
+            ]
             public static let connectivityCheckURL = URL(string: "https://www.apple.com/library/test/success.html")!
         }
 

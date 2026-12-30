@@ -82,9 +82,6 @@ public class Keychain
     @KeychainItem(key: "adiPb")
     public var adiPb: String?
 
-    @KeychainItem(key: "anisetteSerialNumber")
-    public var anisetteSerialNumber: String?
-
     @KeychainItem(key: "deviceUDID")
     public var deviceUDID: String?
 
@@ -163,7 +160,6 @@ public class Keychain
 
         if !keepAnisetteData {
             self.adiPb = nil
-            self.anisetteSerialNumber = nil
             debugLog("[Keychain] Cleared Anisette ADI data (adiPb).")
         } else {
             debugLog("[Keychain] Preserved Anisette ADI data (adiPb).")

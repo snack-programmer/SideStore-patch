@@ -22,6 +22,8 @@ public final class AuthManager: @unchecked Sendable {
     
     private var team: ALTTeam?
     private var session: ALTAppleAPISession?
+    /// Refreshing several apps must not ask again, or send the password again, for each of them.
+    private var signInAgainPausedUntil = Date.distantPast
 
     public var isAuthenticated: Bool {
         let hasEmail = Keychain.shared.appleIDEmailAddress != nil
@@ -104,7 +106,12 @@ public final class AuthManager: @unchecked Sendable {
                 debugLog("[AuthManager] No stored tokens found.")
                 throw OperationError.notAuthenticated
             }
-            let anisetteData = try await AnisetteProvider.fetch()   // one time pass
+            let anisetteData: ALTAnisetteData
+            do {
+                anisetteData = try await AnisetteProvider.fetch()   // one time pass
+            } catch let error as SavedIdentityError where error.needsSignIn {
+                return try await self.signInAgain(after: error)
+            }
             let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
             
             let session = ALTAppleAPISession(
@@ -116,6 +123,59 @@ public final class AuthManager: @unchecked Sendable {
             self.session = session
             return session
         }
+    }
+
+    /// The token belongs to an identity no server knows any more. Offers to sign in with the saved Apple ID,
+    /// which makes a new identity on a working server.
+    private func signInAgain(after error: SavedIdentityError) async throws -> ALTAppleAPISession {
+        guard let appleID = self.currentAppleID, let password = self.password,
+              Date() >= self.signInAgainPausedUntil,
+              let presenter = await self.confirmSignInAgain(server: error.server) else { throw error }
+
+        debugLog("[AuthManager] Signing in again: \(error.localizedDescription)")
+        let handler = SignInFlowHandler(presentingViewController: presenter)
+        do {
+            let (_, session) = try await AccountSignIn(handler: handler, isCancelled: { false })
+                .run(appleID: appleID, password: password)
+            self.session = session
+            return session
+        } catch {
+            self.signInAgainPausedUntil = Date().addingTimeInterval(120)
+            throw error
+        }
+    }
+
+    /// The view controller to ask for a code on, nil if the person said no or the app is not on screen.
+    @MainActor
+    private func confirmSignInAgain(server: URL) async -> UIViewController? {
+        guard UIApplication.shared.applicationState == .active,
+              let presenter = UIApplication.shared.topViewController(),
+              !presenter.isBeingDismissed else { return nil }
+
+        let agreed = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let alert = UIAlertController(
+                title: NSLocalizedString("Sign In Again?", comment: ""),
+                message: String(
+                    format: NSLocalizedString("The anisette server you signed in with (%@) is not working. SideStore can sign in again with your saved Apple ID through another server. Apple may ask for a verification code, and this can take a few minutes.", comment: ""),
+                    server.host ?? server.absoluteString
+                ),
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: NSLocalizedString("Sign In Again", comment: ""), style: .default) { _ in
+                continuation.resume(returning: true)
+            })
+            alert.addAction(UIAlertAction(title: systemLocalizedString("Cancel"), style: .cancel) { _ in
+                continuation.resume(returning: false)
+            })
+            presenter.present(alert, animated: true)
+            // UIKit does not show it when something else is being presented. Nobody could answer then.
+            if alert.presentingViewController == nil { continuation.resume(returning: false) }
+        }
+        guard agreed else {
+            self.signInAgainPausedUntil = Date().addingTimeInterval(120)
+            return nil
+        }
+        return presenter
     }
 
     public func getAuthenticatedTeam() async throws -> ALTTeam {

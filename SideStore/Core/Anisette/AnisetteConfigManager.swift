@@ -56,45 +56,33 @@ public actor AnisetteConfigManager {
         set { Keychain.shared.adiPb = newValue }
     }
 
-    public nonisolated var anisetteSerialNumber: String? {
-        get { Keychain.shared.anisetteSerialNumber }
-        set { Keychain.shared.anisetteSerialNumber = newValue }
-    }
-
-    public nonisolated var existingAdiBlobData: Data? {
-        guard let blob = anisetteAdiBlob, !blob.isEmpty else { return nil }
-        guard let data = Data(base64Encoded: blob, options: .ignoreUnknownCharacters), !data.isEmpty else { return nil }
-        return data
-    }
-
-    public nonisolated var hasProvisionedIdentity: Bool {
-        existingAdiBlobData != nil
-    }
-
-    @discardableResult
-    public nonisolated func rotateIdentityAfterRefusal() -> String? {
-        let previousSerial = anisetteSerialNumber
-        anisetteAdiBlob = nil
-        anisetteSerialNumber = nil
-        anisetteIdentifier = UUID().uuidString
-        return previousSerial
-    }
-
-    public func storeProvisionedIdentity(blob: Data, effectiveSerial: String?) {
-        anisetteAdiBlob = blob.base64EncodedString()
-        let customSerial = loadConfig().customSerialNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if customSerial?.isEmpty != false,
-           effectiveSerial == AppConstants.Anisette.provisioningSerialNumber {
-            anisetteSerialNumber = effectiveSerial
-        } else {
-            anisetteSerialNumber = nil
+    /// The client the current identity signed in as, nil before the first sign-in.
+    public nonisolated var signInClient: SignInClient? {
+        get {
+            let ud = UserDefaults.standard
+            guard let info = ud.signInAnisetteClientInfo, !info.isEmpty,
+                  let agent = ud.signInAnisetteUserAgent, !agent.isEmpty else { return nil }
+            return SignInClient(clientInfo: info, userAgent: agent)
+        }
+        set {
+            UserDefaults.standard.signInAnisetteClientInfo = newValue?.clientInfo
+            UserDefaults.standard.signInAnisetteUserAgent = newValue?.userAgent
         }
     }
 
-    public func hasCustomClientInfo() -> Bool {
+    /// The client set by hand, nil when sign-in is free to choose one.
+    public func customClient() -> SignInClient? {
         let config = loadConfig()
-        if UserDefaults.standard.customAnisetteClientInfo?.isEmpty == false { return true }
-        return config.clientInfo != AppConstants.Anisette.defaultClientInfo
+        let client = SignInClient(clientInfo: config.clientInfo, userAgent: config.userAgent)
+        // The settings screen saves the values it was opened with, so an unchanged one is not a choice.
+        if client.clientInfo == SignInClient.currentMac.clientInfo || client.clientInfo == signInClient?.clientInfo {
+            return nil
+        }
+        return client
+    }
+
+    public func hasCustomClientInfo() -> Bool {
+        loadConfig().clientInfo != AppConstants.Anisette.defaultClientInfo
     }
     
     public func resolveDeviceIdentifier() -> UUID {
@@ -171,8 +159,11 @@ public actor AnisetteConfigManager {
             return config
         }()
 
-        let resolvedClientInfo   = (udClientInfo?.isEmpty == false ? udClientInfo : fileConfig?.clientInfo) ?? AppConstants.Anisette.defaultClientInfo
-        let resolvedUserAgent    = (udUserAgent?.isEmpty == false ? udUserAgent : fileConfig?.userAgent) ?? AppConstants.Anisette.defaultUserAgent
+        let signedInAs = signInClient ?? .currentMac
+        // Only the stock value saved before Apple changed the spelling is migrated. A user-edited client info is kept as written.
+        let storedClientInfo = udClientInfo?.isEmpty == false ? udClientInfo : fileConfig?.clientInfo
+        let resolvedClientInfo   = storedClientInfo.map { SignInClient.migrateLegacyDefault($0) } ?? signedInAs.clientInfo
+        let resolvedUserAgent    = (udUserAgent?.isEmpty == false ? udUserAgent : fileConfig?.userAgent) ?? signedInAs.userAgent
         let resolvedDeviceID     = (udDeviceID?.isEmpty == false ? udDeviceID : fileConfig?.customDeviceID)
         let resolvedLocalUserID  = (udLocalUserID?.isEmpty == false ? udLocalUserID : fileConfig?.customLocalUserID)
         let resolvedLocale       = (udLocale?.isEmpty == false ? udLocale : fileConfig?.customLocale)
@@ -194,7 +185,7 @@ public actor AnisetteConfigManager {
         )
     }
 
-    public func makeRequestHeaders(serialOverride: String? = nil) -> AnisetteRequestHeaders {
+    public func makeRequestHeaders() -> AnisetteRequestHeaders {
         let config = loadConfig()
         return AnisetteRequestHeaders().with {
             $0.clientInfo = config.clientInfo.isEmpty ? AppConstants.Anisette.defaultClientInfo : config.clientInfo
@@ -203,14 +194,15 @@ public actor AnisetteConfigManager {
             if let customDev = config.customDeviceID, !customDev.isEmpty { $0.deviceID = customDev }
             if let loc = config.customLocale, !loc.isEmpty { $0.locale = loc }
             if let tz = config.customTimeZone, !tz.isEmpty { $0.timeZone = tz }
-            let userSerial = config.customSerialNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let overrideSerial = serialOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let storedSerial = anisetteSerialNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let serial = [userSerial, overrideSerial, storedSerial, AppConstants.Anisette.defaultDeviceSerialNumber]
-                .compactMap { $0 }
-                .first { !$0.isEmpty }
-            if let serial, !serial.isEmpty { $0.serialNumber = serial }
+            if let serial = config.customSerialNumber, !serial.isEmpty { $0.serialNumber = serial }
             if let routing = config.customRoutingInfo, !routing.isEmpty { $0.routingInfo = routing }
+        }
+    }
+
+    public func makeRequestHeaders(client: SignInClient) -> AnisetteRequestHeaders {
+        makeRequestHeaders().with {
+            $0.clientInfo = client.clientInfo
+            $0.userAgent = client.userAgent
         }
     }
 
@@ -302,6 +294,7 @@ public actor AnisetteConfigManager {
         ud.customAnisetteXcodeVersion = nil
         ud.customAnisetteSerialNumber = nil
         ud.customAnisetteRoutingInfo  = nil
+        signInClient = nil
         deleteConfigFile()
 
         let config = AnisetteConfig(
