@@ -36,6 +36,7 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
 
         if let overrideProfile = self.context.overrideProvisioningProfile {
             self.debugLog("[FetchProvisioningProfiles] Using override provisioning profile '\(overrideProfile.name)' (\(overrideProfile.uuid)) for \(effectiveBundleId)")
+            self.logProvisioningProfileDiagnostics(overrideProfile, appID: effectiveBundleId, currentDeviceUDID: try? await fetchUDID())
             var profiles = [effectiveBundleId: overrideProfile]
             if !self.context.useMainProfile, !appExtensions.isEmpty {
                 for appExtension in appExtensions {
@@ -49,12 +50,13 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
         }
 
         let team = try await AuthManager.shared.getAuthenticatedTeam()
+        let currentDeviceUDID = try? await fetchUDID()
         self.debugLog("[FetchProvisioningProfiles] Executing for app \(targetAppBundle.bundleIdentifier), targetBundleID: \(effectiveBundleId), team: \(team.identifier), useMainProfile: \(self.context.useMainProfile)")
         
         self.setProgress(10)
 
         self.debugLog("[FetchProvisioningProfiles] Preparing main provisioning profile for \(targetAppBundle.bundleIdentifier)...")
-        let profile = try await self.provisionAndFetchProfile(for: targetAppBundle, parentAppBundle: nil, team: team)
+        let profile = try await self.provisionAndFetchProfile(for: targetAppBundle, parentAppBundle: nil, team: team, currentDeviceUDID: currentDeviceUDID)
         self.debugLog("[FetchProvisioningProfiles] Main profile prepared successfully for \(effectiveBundleId), expiration: \(String(describing: profile.expirationDate))")
         
         var profiles = [effectiveBundleId: profile]
@@ -71,7 +73,7 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
             for appExtension in appExtensions {
                 group.addTask {
                     self.verboseLog("[FetchProvisioningProfiles] Preparing extension profile for \(appExtension.bundleIdentifier)...")
-                    let extProfile = try await self.provisionAndFetchProfile(for: appExtension, parentAppBundle: targetAppBundle, team: team)
+                    let extProfile = try await self.provisionAndFetchProfile(for: appExtension, parentAppBundle: targetAppBundle, team: team, currentDeviceUDID: currentDeviceUDID)
                     // Use customized bundle ID if applicable
                     let updatedExtensionBundleId = appExtension.bundleIdentifier.replacingOccurrences(of: targetAppBundle.bundleIdentifier, with: effectiveBundleId)
                     self.verboseLog("[FetchProvisioningProfiles] Extension profile prepared for \(updatedExtensionBundleId)")
@@ -142,7 +144,8 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
     
     private func provisionAndFetchProfile(for targetAppBundle: ALTApplication,
                                           parentAppBundle: ALTApplication?,
-                                          team: ALTTeam) async throws -> ALTProvisioningProfile {
+                                          team: ALTTeam,
+                                          currentDeviceUDID: String?) async throws -> ALTProvisioningProfile {
         let parentID: String
         if let preferredBundleID = await self.getPreferredBundleID(for: targetAppBundle, team: team) {
             parentID = preferredBundleID
@@ -197,7 +200,20 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
         self.debugLog("[FetchProvisioningProfiles] Fetching provisioning profile from Apple for App ID \(groupAppID.bundleIdentifier)...")
         let profile = try await DeveloperPortalProxy.shared.downloadProvisioningProfile(for: groupAppID, deviceType: DeveloperPortalProxy.currentDeviceType, team: team)
         self.debugLog("[FetchProvisioningProfiles] Provisioning profile fetched for \(groupAppID.bundleIdentifier) (Name: \(profile.name), Expiration: \(String(describing: profile.expirationDate)))")
+        self.logProvisioningProfileDiagnostics(profile, appID: groupAppID.bundleIdentifier, currentDeviceUDID: currentDeviceUDID)
         return profile
+    }
+
+    private func logProvisioningProfileDiagnostics(_ profile: ALTProvisioningProfile,
+                                                   appID: String,
+                                                   currentDeviceUDID: String?) {
+        let currentDeviceIncluded: String
+        if let currentDeviceUDID {
+            currentDeviceIncluded = profile.deviceIDs.contains(currentDeviceUDID) ? "true" : "false"
+        } else {
+            currentDeviceIncluded = "unknown"
+        }
+        self.debugLog("[FetchProvisioningProfiles] Profile diagnostics: appID=\(appID), bundleID=\(profile.bundleIdentifier), uuid=\(profile.uuid.uuidString), identifier=\(profile.identifier ?? "nil"), teamID=\(profile.teamIdentifier), expiration=\(profile.expirationDate), provisionedDevices=\(profile.deviceIDs.count), currentDeviceIncluded=\(currentDeviceIncluded), isFree=\(profile.isFreeProvisioningProfile), dataLength=\(profile.data.count)")
     }
 }
 

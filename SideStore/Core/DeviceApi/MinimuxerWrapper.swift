@@ -332,7 +332,7 @@ func installProvisioningProfiles(_ profileData: Data) async throws {
     #if targetEnvironment(simulator)
     debugLog("[SideStore] installProvisioningProfiles(profileData) is no-op on simulator")
     #else
-    debugLog("[SideStore] installProvisioningProfiles(profileData) invoked")
+    debugLog("[SideStore] installProvisioningProfiles(profileData) invoked, length=\(profileData.count), directLockdown=\(ConnectionConfig.shared.useDirectLockdown)")
     try await withRemotePairingRetry {
         try await minimuxer.core.installProvisioningProfile(profile: profileData)
     }

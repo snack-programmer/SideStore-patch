@@ -47,11 +47,14 @@ final class RefreshAppOperation: BasePipelineOperation<InstallAppOperationContex
         
         do {
             await CellularRefreshManager.shared.turnOffDataIfNeeded()
-            for p in profiles {
-                try await installProvisioningProfiles(p.value.data)
+            for (bundleID, profile) in profiles {
+                self.debugLog("[RefreshAppOperation] Installing provisioning profile: bundleID=\(bundleID), profileBundleID=\(profile.bundleIdentifier), uuid=\(profile.uuid.uuidString), expiration=\(profile.expirationDate), dataLength=\(profile.data.count)")
+                try await installProvisioningProfiles(profile.data)
+                self.debugLog("[RefreshAppOperation] Provisioning profile installed: bundleID=\(bundleID), uuid=\(profile.uuid.uuidString)")
             }
             await CellularRefreshManager.shared.turnOnDataIfNeeded()
         } catch {
+            self.debugLog("[RefreshAppOperation] Failed to install provisioning profiles: \(error)")
             await CellularRefreshManager.shared.turnOnDataIfNeeded()
             throw error
         }

@@ -20,12 +20,12 @@ final class CacheResignedMetadataOperation: BasePipelineOperation<InstallAppOper
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         
         guard let targetAppBundle = self.context.resignedAppBundle else {
-            debugLog("[CacheResignedMetadataOperation] FAILED: self.context.resignedAppBundle is nil; cannot cache metadata.")
+            debugLog("[CacheResignedMetadataOperation] Skipping: self.context.resignedAppBundle is nil (expected for refresh/profile-only pipelines).")
             return
         }
         
         guard let installedApp = self.context.installedApp else {
-            debugLog("[CacheResignedMetadataOperation] FAILED: self.context.installedApp is nil; cannot cache metadata.")
+            debugLog("[CacheResignedMetadataOperation] Skipping: self.context.installedApp is nil.")
             return
         }
         
