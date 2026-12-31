@@ -184,12 +184,20 @@ final class DirectLockdownManager: @unchecked Sendable {
     static func normalizedError(_ error: Error) -> MinimuxerError {
         if let minimuxerError = error as? MinimuxerError {
             switch minimuxerError {
-            case .invalidPairing, .pairingNotLoaded, .notStarted, .connectionModeNotConfigured:
+            case .invalidPairing, .pairingNotLoaded, .notStarted, .connectionModeNotConfigured,
+                 .installApp, .uninstallApp, .profileInstall, .profileRemove, .createMisagent,
+                 .createAfc, .rwAfc, .createDebug, .createInstproxy, .createLockdown,
+                 .createCoreDevice, .createSoftwareTunnel, .createRemoteServer,
+                 .createProcessControl, .mount, .createFolder, .lookupApps, .findApp,
+                 .bundlePath, .maxPacket, .workingDirectory, .argv, .launchSuccess,
+                 .detach, .attach, .close:
                 return minimuxerError
             default:
-                return .notReachable(
+                let normalized = MinimuxerError.notReachable(
                     "Direct Lockdown could not reach this iPhone's lockdownd. Join Wi-Fi or turn on Personal Hotspot, then try again. (\(minimuxerError.description))"
                 )
+                debugLog("[DirectLockdownManager] normalized error: original=\(minimuxerError.description), normalized=\(normalized.description)")
+                return normalized
             }
         }
         if let directError = error as? DirectLockdownManagerError {
