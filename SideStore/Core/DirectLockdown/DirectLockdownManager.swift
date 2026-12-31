@@ -196,15 +196,20 @@ final class DirectLockdownManager: @unchecked Sendable {
                 let normalized = MinimuxerError.notReachable(
                     "Direct Lockdown could not reach this iPhone's lockdownd. Join Wi-Fi or turn on Personal Hotspot, then try again. (\(minimuxerError.description))"
                 )
-                debugLog("[DirectLockdownManager] normalized error: original=\(minimuxerError.description), normalized=\(normalized.description)")
-                return normalized
+                return logNormalizedError(original: error, normalized: normalized)
             }
         }
         if let directError = error as? DirectLockdownManagerError {
-            return .pairingNotLoaded(directError.description)
+            return logNormalizedError(original: error, normalized: .pairingNotLoaded(directError.description))
         }
-        return .notReachable(
+        let normalized = MinimuxerError.notReachable(
             "Direct Lockdown could not reach this iPhone's lockdownd. Join Wi-Fi or turn on Personal Hotspot, then try again. (\(error.localizedDescription))"
         )
+        return logNormalizedError(original: error, normalized: normalized)
+    }
+
+    private static func logNormalizedError(original: Error, normalized: MinimuxerError) -> MinimuxerError {
+        debugLog("[DirectLockdownManager] normalized error: original=\(String(describing: original)), normalized=\(normalized.description)")
+        return normalized
     }
 }

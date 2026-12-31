@@ -138,11 +138,7 @@ private func withRemotePairingRetry<T>(_ operation: () async throws -> T) async 
         return try await operation()
     } catch {
         if ConnectionConfig.shared.useDirectLockdown {
-            let normalized = DirectLockdownManager.normalizedError(error)
-            if normalized.description != (error as? MinimuxerError)?.description {
-                debugLog("[SideStore] Direct Lockdown error normalization: original=\(error), normalized=\(normalized.description)")
-            }
-            throw normalized
+            throw DirectLockdownManager.normalizedError(error)
         }
         guard UserDefaults.standard.isAutoRetryRemotePairingPortEnabled,
               minimuxer.gateway.pairingFileType == .rppairing,
